@@ -22,7 +22,7 @@ save_bootloader_log() {
   chown "$SUDO_USER:" "$logs/bootloader-$1.log"
 }
 
-restart() {   # restart [REBOOT_ARGUMENT]
+restart() {   # restart [SYSTEMCTL_OPTION]
   sync
   echo "Rebooting in 5 seconds."
   sleep 5
@@ -51,7 +51,7 @@ try)
     "$boot/cmdline.txt" > "$boot/cmdline-fast.txt"
   echo
   echo "Trying the fast start once."
-  restart "0 tryboot"
+  restart --reboot-argument="0 tryboot"
   ;;
 keep)
   if ! grep -q slop2-init /proc/cmdline; then
