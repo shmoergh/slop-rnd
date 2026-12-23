@@ -31,7 +31,7 @@ stock kernel, default CPU governor (ondemand).
 
 | Metric | Target | Dummy driver | WM8960 HAT |
 | --- | --- | --- | --- |
-| Dropouts, dense pattern, 256 frames at 48 kHz | 0 in 1 hour | 1 in 30 s | 0 in 30 s |
+| Dropouts, dense pattern, 256 frames at 48 kHz | 0 in 1 hour | 1 in 30 s | **0 in 1 hour** |
 | Dropouts while starting up | | 0 | 1 |
 | OS boot | | 13.2 s | 14.1 s |
 | Tidal ready | | 2.1 s (cached) | 2.7 s (first start after boot) |
@@ -42,4 +42,9 @@ stock kernel, default CPU governor (ondemand).
 JACK used 3 periods on the HAT and reported 16 ms maximum output latency. The
 dummy-driver run was missing `sc3-plugins-language`; the HAT run had it.
 
-Still to measure: the 1-hour dropout test, power-on to sound, encoder latency.
+The 1-hour run ([log](results/2026-12-23-soak-wm8960.csv), made with `soak.sh`)
+peaked at 12.3% SuperCollider CPU, 1028 MB of RAM and 48.8 °C, with no swap or
+throttling. Nobody was typing or turning encoders, so repeat it once the UI and
+control panel exist.
+
+Still to measure: power-on to sound, encoder latency.
