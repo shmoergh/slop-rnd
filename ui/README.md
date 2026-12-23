@@ -1,0 +1,33 @@
+# UI
+
+A Tidal editor for the Pi's upright 800×1280 screen: one C++ file, no libraries.
+It draws a grid of 57 × 45 characters straight to the framebuffer in Terminus
+(from the Pi's `console-setup` fonts), runs Tidal in GHCi, and reads the
+touchscreen directly. `mockup.py` made the original design, `mockup-v1.png`.
+
+A pattern is a block of lines with no empty line inside. Bright is the block you
+are in, amber is playing, dim is muted or not started.
+
+| Keys | |
+| --- | --- |
+| Ctrl+E or Alt+Enter | Run the block |
+| Ctrl+T | Mute or unmute it |
+| Ctrl+K | Hush everything |
+| Ctrl+Z | Undo |
+| Ctrl+C | Interrupt code that does not finish |
+| Ctrl+R | Restart Tidal |
+
+| Touch | |
+| --- | --- |
+| Tap the code | Place the cursor |
+| Tap left of a block | Run it, then mute and unmute it |
+| Drag the code up or down | Scroll |
+| Drag a knob sideways | Change that value in the code, live if it is playing |
+
+The code is saved by itself to `~/patterns/session.tidal` on the Pi.
+
+From the Mac: `./deploy.sh USER@HOST` in the repo root copies and builds
+everything. Type on the Pi's screen from there with
+`ssh -t USER@HOST 'tmux attach -t ui'` (leave with Ctrl+B, then D).
+
+`screenshot.py` saves the screen as a PNG and `fake-touch.py` simulates a finger.
