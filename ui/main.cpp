@@ -592,7 +592,7 @@ private:
     void output() {
         for (string& l : tidal.read()) {
             if (l.rfind("@@cps ", 0) == 0) { cps = atof(l.c_str() + 6); continue; }
-            if (pending.empty()) continue;
+            if (pending.empty() || l.find("Connected to SuperDirt") != string::npos) continue;
             if (l == pending.front().id) {
                 Run r = pending.front();
                 pending.erase(pending.begin());
