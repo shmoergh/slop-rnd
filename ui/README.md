@@ -28,6 +28,13 @@ are in, amber is playing, dim is muted or not started.
 While Tidal and SuperCollider load, two bars at the top show how far they are,
 going by how long it took last time. Code run before that waits for the sound.
 
+Notes light up in the code while they play: strong when they start, softer until
+they end. Tidal sends the place of each note over UDP port 57121, from the
+second target in `bench/BootTidal.hs`. Only text in quotes can light up, and
+only in patterns `d1` to `d16`. The light is within about 5 ms of the sound
+(2026-12-23, kick only, measured against the synth starts in scsynth) and costs
+about 1% of one core.
+
 The code is saved by itself to `~/patterns/session.tidal` on the Pi.
 
 From the Mac: `./deploy.sh USER@HOST` in the repo root copies and builds
