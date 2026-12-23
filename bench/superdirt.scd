@@ -1,7 +1,18 @@
-// Boots the audio server and SuperDirt, listening for Tidal on port 57120.
-// Samples are read the first time they are played, so startup is quick.
-// Set PRELOAD=1 to read them all at startup instead.
+// Starts SuperDirt, listening for Tidal on port 57120. The audio server is a
+// separate program that start-audio.sh starts at the same time, with the same
+// options as below.
+//
+// Samples are read the first time they are played. At startup only their names
+// and lengths are listed: first the ones used in the saved patterns, the rest
+// once the sound is ready. Set PRELOAD=1 to read everything before that instead.
 (
+var preload = "PRELOAD".getenv == "1";
+var folders = (SuperDirt.filenameSymbol.asString.dirname +/+ "../../Dirt-Samples/*").pathMatch
+	.select { |path| path.endsWith("/") };
+var session = "~/patterns/session.tidal".standardizePath;
+var words = if(File.exists(session)) { File.readAllString(session) } { "" }
+	.collect { |c| if(c.isAlphaNum or: { c == $_ }) { c } { $  } }.split($ ).asSet;
+var used = folders.select { |path| words.includes(path.basename) or: { path.basename == "arpy" } };
 var stage = { |name| "STAGE % %".format(name, Main.elapsedTime.round(0.01)).postln };
 stage.("classes compiled");
 s.options.numBuffers = 1024 * 256;
@@ -10,12 +21,15 @@ s.options.numWireBufs = 128;
 s.options.maxNodes = 1024 * 32;
 s.options.numOutputBusChannels = 2;
 s.options.numInputBusChannels = 0;
-s.waitForBoot {
+s.aliveThreadPeriod = 0.1;   // notice the server quickly
+s.startAliveThread;
+s.doWhenBooted {
+	s.aliveThreadPeriod = 0.7;
 	stage.("server booted");
 	~dirt = SuperDirt(2, s);
-	~dirt.doNotReadYet = "PRELOAD".getenv != "1";
+	~dirt.doNotReadYet = preload.not;
 	stage.("synths loaded");
-	~dirt.loadSoundFiles;
+	~dirt.loadSoundFiles(if(preload) { folders } { used });
 	s.sync;
 	stage.("samples loaded");
 	~dirt.start(57120, 0 ! 12);
@@ -33,6 +47,15 @@ s.waitForBoot {
 
 	File.use("/tmp/superdirt-ready", "w", { |f| f.write("ready") });
 	"SUPERDIRT_READY".postln;
+
+	// In small steps, so that patterns already playing stay in time.
+	if(preload.not) {
+		folders.reject { |path| used.includes(path) }.do { |path|
+			~dirt.soundLibrary.loadSoundFileFolder(path, path.basename);
+			0.002.wait;
+		};
+		stage.("all samples listed");
+	};
 };
 s.latency = 0.3;
 )

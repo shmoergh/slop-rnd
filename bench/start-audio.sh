@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Start JACK and SuperDirt in tmux sessions "jack" and "superdirt".
+# Start JACK, the SuperCollider server and SuperDirt in tmux sessions "jack",
+# "scsynth" and "superdirt", all at the same time as far as possible.
 #   ./start-audio.sh            no hardware (JACK dummy driver)
 #   ./start-audio.sh hw:NAME    an ALSA device, see "aplay -l"
 set -euo pipefail
@@ -20,12 +21,28 @@ else
 fi
 
 rm -f /tmp/superdirt-ready
-# Claiming the card over D-Bus fails without a login session, as at boot.
-tmux new-session -d -s jack "JACK_NO_AUDIO_RESERVATION=1 jackd -R -P 80 $driver > $HOME/logs/jack.log 2>&1"
-# sclang takes over a second to start, but give up early if JACK does not run.
-for _ in $(seq 50); do
-  compgen -G "/dev/shm/jack*" >/dev/null && break
-  sleep 0.1
-done
+# The slowest part, and it waits for the server by itself.
 tmux new-session -d -s superdirt \
   "PRELOAD=${PRELOAD:-0} QT_QPA_PLATFORM=offscreen sclang $here/superdirt.scd > $HOME/logs/superdirt.log 2>&1"
+
+# At power-on the sound card may not be there yet.
+if [[ $dev == hw:* ]]; then
+  for _ in $(seq 500); do
+    amixer -c "${dev#hw:}" info >/dev/null 2>&1 && break
+    sleep 0.02
+  done
+fi
+# This socket appears once JACK accepts programs. One left by a crash would lie.
+socket=/dev/shm/jack_default_$(id -u)_0
+rm -f "$socket"
+# Claiming the card over D-Bus fails without a login session, as at boot.
+tmux new-session -d -s jack "JACK_NO_AUDIO_RESERVATION=1 jackd -R -P 80 $driver > $HOME/logs/jack.log 2>&1"
+for _ in $(seq 250); do
+  [[ -S $socket ]] && break
+  sleep 0.02
+done
+# Keep the options in step with superdirt.scd. Without the default outputs it
+# would not be connected to the speakers, and without JACK_NO_START_SERVER it
+# could start a second JACK with the wrong settings.
+tmux new-session -d -s scsynth "JACK_NO_START_SERVER=1 SC_JACK_DEFAULT_OUTPUTS=system scsynth -u 57110 -a 1022 -i 0 -o 2 \
+  -b 262144 -n 32768 -m 262144 -w 128 -R 0 -C 1 -l 1 > $HOME/logs/scsynth.log 2>&1"

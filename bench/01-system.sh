@@ -19,7 +19,7 @@ echo "jackd2 jackd/tweak_rt_limits boolean true" | debconf-set-selections
 
 apt-get -y install --no-install-recommends \
   supercollider-server supercollider-language \
-  sc3-plugins-server sc3-plugins-language \
+  sc3-plugins-server sc3-plugins-language strace \
   jackd2 alsa-utils xvfb xauth \
   ghc cabal-install build-essential pkg-config zlib1g-dev \
   git tmux

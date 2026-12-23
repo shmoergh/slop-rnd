@@ -4,6 +4,7 @@
 // console, or SSH through tmux) and reads the touchscreen directly.
 //
 // Usage: ui BOOT_TIDAL_HS SESSION_FILE [--chime]
+//        ui --readahead LIST
 //        ui --console     on the Pi's own console, see bench/07-ui.sh
 
 #include <algorithm>
@@ -1113,7 +1114,22 @@ static int console() {
     return status != 0;
 }
 
+// Asks for all files in a list to be read into memory, in that order. The card
+// is about three times faster that way than when programs ask bit by bit.
+static int readAhead(const char* list) {
+    std::ifstream in(list);
+    string path;
+    while (std::getline(in, path)) {
+        int fd = open(path.c_str(), O_RDONLY);
+        if (fd < 0) continue;
+        posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+        close(fd);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && string(argv[1]) == "--readahead") return readAhead(argv[2]);
     if (argc == 2 && string(argv[1]) == "--console") return console();
     if (argc < 3) {
         fprintf(stderr, "Usage: %s BOOT_TIDAL_HS SESSION_FILE [--chime]\n", argv[0]);

@@ -89,3 +89,24 @@ bootloader settings. A cold start with the fast start is not timed yet.
 What made the difference: no initramfs, screen drivers loaded before systemd
 (`slop2-init`), no cloud-init, no kernel messages on the serial port, and no
 network-install check or serial debug output in the bootloader.
+
+### Sound (2026-12-23)
+
+Seconds from `start-all.sh` until the sound is ready, with the files cleared
+from the disk cache (`evict-cache.py`). Not yet measured at a real power-on.
+
+| | Sound ready |
+| --- | --- |
+| Before | 10.0 (2 starts) |
+| Now | 5.6 (4 starts) |
+| Files already in memory, before | 4.2 |
+
+About 325 MB came from the card in small pieces, at a third of its 95 MB/s. Now:
+
+- `ui --readahead` reads the files in one go. `make-readahead.sh` lists them;
+  run it again after updating Tidal or SuperCollider.
+- SuperDirt's language side, JACK and the audio server start together.
+- Only the samples used in the saved patterns are listed before the sound is
+  ready. The rest follow, about 2 seconds later.
+
+Tidal needs 4.3 seconds by itself, which is now most of the wait.
