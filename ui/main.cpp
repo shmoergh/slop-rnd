@@ -354,6 +354,8 @@ public:
         : tidal(boot), file(std::move(sessionFile)), chime(playChime) {
         load();
         openTouch();
+        std::ifstream(loadTimesFile()) >> loaders[0].expected >> loaders[1].expected;
+        for (Loader& l : loaders) l.expected = std::clamp(l.expected, 1.0, 60.0);
         scsynth = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     }
 
@@ -368,13 +370,13 @@ public:
             if (touch < 0) openTouch();         // its driver may load after us
 
             pollfd fds[] = {{0, POLLIN, 0}, {tidal.out, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}};
-            poll(fds, 4, dirtyKnob ? 30 : 250);
+            poll(fds, 4, dirtyKnob ? 30 : !started || now() < pressedUntil ? 80 : 250);
             if (fds[0].revents & POLLIN) keys();
             else if (fds[0].revents & (POLLHUP | POLLERR)) break;
             if (fds[1].revents) output();
             if (fds[2].revents & POLLIN) touched();
             if (fds[3].revents & POLLIN) audioStatus();
-            if (!started && ready()) begin();
+            if (!started) checkLoading();
             if (now() - lastPoll > 1) {
                 lastPoll = now();
                 everySecond();
@@ -406,6 +408,15 @@ private:
     int runs = 0;
     bool started = false;                     // Tidal and the sound are both up
     std::vector<Text> waiting;                // blocks run before that
+
+    // The loading strip. Neither program reports progress, so the bars follow
+    // how long loading took last time and only fill up when it is really done.
+    struct Loader { const char32_t* name; const char* marker; double expected; double begun; bool done; };
+    Loader loaders[2] = {{U"supercollider", "/tmp/superdirt-ready", 11, now(), false},
+                         {U"tidal", "/tmp/tidal-ready", 8, now(), false}};
+
+    int pressed = -1;                         // the button to light up
+    double pressedUntil = 0;
     std::map<Text, Message> messages;         // by the text of their block
     std::map<int, bool> playing;              // pattern number -> muted
     double cps = 0, cpu = -1, cpuTime = -10;
@@ -421,6 +432,7 @@ private:
     static constexpr int LEFT = 2, CODE = 4, TOP = 4;
     int knobTop() const { return screen.rows - 11; }
     int codeBottom() const { return knobTop() - 2; }
+    int buttonTop() const { return screen.rows - 3; }
     int codeWidth() const { return screen.cols - CODE - 2; }
 
     struct Visual { int line, from, to; int message; Text text; bool error; };   // line -1: a message row
@@ -529,6 +541,22 @@ private:
         std::ofstream("/tmp/slop2-screen") << uptime << '\n';
     }
 
+    static string loadTimesFile() { return string(getenv("HOME")) + "/logs/load-times"; }
+
+    void checkLoading() {
+        for (Loader& l : loaders)
+            if (!l.done && exists(l.marker)) {
+                l.done = true;
+                l.expected = now() - l.begun;
+            }
+        if (!loaders[0].done || !loaders[1].done) return;
+        double uptime = 0;
+        std::ifstream("/proc/uptime") >> uptime;
+        if (uptime < 60)   // only a power-on is typical, later starts are much faster
+            std::ofstream(loadTimesFile()) << loaders[0].expected << ' ' << loaders[1].expected << '\n';
+        begin();
+    }
+
     void begin() {
         started = true;
         std::vector<Text> blocks;
@@ -587,6 +615,8 @@ private:
         started = chime = false;
         cps = 0;
         tidal.start();
+        loaders[1].done = false;
+        loaders[1].begun = now();
     }
 
     void output() {
@@ -811,6 +841,11 @@ private:
             finger.y0 = finger.y;
             fingerScroll = scroll;
             dragKnob = -1;
+            if (row >= buttonTop()) {           // act at once, not on release
+                finger.ours = false;
+                press(std::clamp((column - LEFT) / 14, 0, 3));
+                return;
+            }
             Block b;
             if (row > knobTop() && blockAt(line, b) && patternOf(blockText(b))) {
                 int k = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0);
@@ -836,6 +871,15 @@ private:
             if (!finger.moved && dragKnob < 0) tap(row, column);
             dragKnob = -1;
         }
+    }
+
+    void press(int button) {
+        pressed = button;
+        pressedUntil = now() + 0.15;
+        if (button == 0) runBlock(line);
+        else if (button == 1) toggle(line);
+        else if (button == 2) hush();
+        else undo();
     }
 
     void tap(int row, int column) {
@@ -991,8 +1035,45 @@ private:
         }
 
         drawKnobs(inBlock ? &current : nullptr);
-        screen.text(LEFT, screen.rows - 2, U"^E run   ^T mute   ^K hush   ^Z undo", DIM);
+        drawButtons(inBlock ? patternOf(blockText(current)) : 0);
+        if (!started && tidal.running) drawLoading();
         screen.flush(false);
+    }
+
+    void drawButtons(int pattern) {
+        auto it = playing.find(pattern);
+        bool muted = pattern && it != playing.end() && it->second;
+        const Text keys[] = {U"^E", U"^T", U"^K", U"^Z"};
+        const Text names[] = {U"run", muted ? U"unmute" : U"mute", U"hush", U"undo"};
+        for (int i = 0; i < 4; i++) {
+            int c = LEFT + i * 14, row = screen.rows - 2;
+            bool lit = i == pressed && now() < pressedUntil;
+            if (lit) {
+                Text label = keys[i] + U" " + names[i];
+                label.resize(11, U' ');
+                for (char32_t ch : label) screen.put(c++, row, ch, BRIGHT, false, true);
+            } else {
+                screen.text(c, row, keys[i], DIM);
+                screen.text(c + 3, row, names[i], AMBER);
+            }
+        }
+    }
+
+    void drawLoading() {
+        const int BAR = 14, starts[] = {LEFT, LEFT + 33};
+        for (int i = 0; i < 2; i++) {
+            const Loader& l = loaders[i];
+            double elapsed = now() - l.begun;
+            int c = starts[i];
+            screen.text(c, 2, l.name, l.done ? BRIGHT : AMBER);
+            c += int(Text(l.name).size()) + 1;
+            if (!l.done && elapsed > 60) {
+                screen.text(c, 2, U"no answer", BRIGHT);
+                continue;
+            }
+            int filled = l.done ? BAR : std::min(BAR - 1, int(elapsed / l.expected * BAR));
+            for (int x = 0; x < BAR; x++) screen.put(c + x, 2, x < filled ? U'━' : U'─', x < filled ? BRIGHT : DIM);
+        }
     }
 
     void drawKnobs(const Block* b) {

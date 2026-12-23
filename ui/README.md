@@ -23,6 +23,10 @@ are in, amber is playing, dim is muted or not started.
 | Tap left of a block | Run it, then mute and unmute it |
 | Drag the code up or down | Scroll |
 | Drag a knob sideways | Change that value in the code, live if it is playing |
+| Tap `run`, `mute`, `hush` or `undo` | Same as the key next to it |
+
+While Tidal and SuperCollider load, two bars at the top show how far they are,
+going by how long it took last time. Code run before that waits for the sound.
 
 The code is saved by itself to `~/patterns/session.tidal` on the Pi.
 
