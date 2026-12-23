@@ -32,6 +32,7 @@ restart() {   # restart [SYSTEMCTL_OPTION]
 case ${1:-} in
 try)
   save_bootloader_log before
+  rm -f "$logs/fast-start-worked"
   install -m 755 "$here/slop2-init" /usr/local/sbin/slop2-init
   bash "$here/07-ui.sh" --no-reboot
 
@@ -54,12 +55,10 @@ try)
   restart --reboot-argument="0 tryboot"
   ;;
 keep)
-  if ! grep -q slop2-init /proc/cmdline; then
-    echo "The Pi is not running the fast start. Use 'try' first." >&2
-    exit 1
-  fi
-  [[ -f $boot/tryboot.txt ]] || { echo "Already permanent." >&2; exit 1; }
-  save_bootloader_log try
+  [[ -f $boot/tryboot.txt ]] || { echo "Nothing to keep. Use 'try' first." >&2; exit 1; }
+  # start-all.sh writes this file when a fast start got as far as the sound.
+  [[ -f $logs/fast-start-worked ]] || { echo "No fast start has worked yet. Use 'try' first." >&2; exit 1; }
+  save_bootloader_log before-keep
   cp "$boot/config.txt" "$boot/config.txt.before-fast"
   mv "$boot/tryboot.txt" "$boot/config.txt"
 

@@ -27,4 +27,5 @@ if [[ ! -f /tmp/slop2-ready ]]; then
   echo "Not ready after 60 seconds, see $HOME/logs" >&2
   exit 1
 fi
+if grep -q slop2-init /proc/cmdline; then touch "$HOME/logs/fast-start-worked"; fi
 echo "$(date +%F_%T),$begin,$(up),$(cat /tmp/slop2-screen)" >> "$HOME/logs/startup.csv"
