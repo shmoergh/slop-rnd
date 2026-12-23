@@ -70,3 +70,22 @@ the stack from 15.3 s to 8.4 s. RAM after startup fell from 1042 MB to about
 this change, with every sample preloaded (`PRELOAD=1`).
 
 Still to measure: encoder latency, and dropouts with samples loaded on demand.
+
+## Fast start (2026-12-23)
+
+`08-fast-start.sh` puts the screen first. Seconds after Linux starts, from
+`~/logs/startup.csv`:
+
+| | First picture | Sound ready |
+| --- | --- | --- |
+| Normal start, before | about 5 | 14.8 |
+| Normal start, editor started early | 4.2 to 5.1 | 14.8 to 15.8 |
+| Fast start | 2.2 to 2.3 | 13.1 to 13.5 |
+
+By stopwatch, until the editor appears: 10 to 11 s from plugging in with the
+normal start, and about 4 s on a restart with the fast start and the new
+bootloader settings. A cold start with the fast start is not timed yet.
+
+What made the difference: no initramfs, screen drivers loaded before systemd
+(`slop2-init`), no cloud-init, no kernel messages on the serial port, and no
+network-install check or serial debug output in the bootloader.
