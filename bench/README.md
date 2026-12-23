@@ -93,7 +93,7 @@ network-install check or serial debug output in the bootloader.
 ### Sound (2026-12-23)
 
 Seconds from `start-all.sh` until the sound is ready, with the files cleared
-from the disk cache (`evict-cache.py`). Not yet measured at a real power-on.
+from the disk cache (`evict-cache.py`):
 
 | | Sound ready |
 | --- | --- |
@@ -110,3 +110,7 @@ About 325 MB came from the card in small pieces, at a third of its 95 MB/s. Now:
   ready. The rest follow, about 2 seconds later.
 
 Tidal needs 4.3 seconds by itself, which is now most of the wait.
+
+At a real power-on (one start) the sound was ready 9.4 seconds after Linux
+started, down from 13.1 to 13.5, and 7.3 seconds after the first picture, down
+from about 11. Tidal took 5.8 seconds, SuperDirt 7.1.
