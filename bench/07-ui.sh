@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 2: start the UI at power-on and give it the Pi's screen and USB
 # keyboard. Run on the Pi, after deploy.sh:
-#   sudo bash slop2/bench/07-ui.sh
+#   sudo bash slop2/bench/07-ui.sh [--no-reboot]
 # Undo with: sudo systemctl disable slop2 slop2-console
 #            sudo systemctl enable getty@tty1
 set -euo pipefail
@@ -16,9 +16,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cat > /etc/systemd/system/slop2.service <<UNIT
 [Unit]
 Description=slop2 live-coding instrument
-# Deliberately not waiting for the network.
-Wants=sound.target
-After=sound.target
+# Starts as soon as the disk is writable, ahead of the usual system startup.
+# start-all.sh waits for the screen and the sound card itself.
+DefaultDependencies=no
+After=systemd-remount-fs.service tmp.mount
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot
@@ -37,8 +40,10 @@ UNIT
 cat > /etc/systemd/system/slop2-console.service <<UNIT
 [Unit]
 Description=slop2 screen and keyboard
-Conflicts=getty@tty1.service
-After=getty@tty1.service
+DefaultDependencies=no
+Conflicts=getty@tty1.service shutdown.target
+After=systemd-remount-fs.service tmp.mount getty@tty1.service
+Before=shutdown.target
 
 [Service]
 User=$SUDO_USER
@@ -60,6 +65,7 @@ systemctl daemon-reload
 systemctl disable getty@tty1.service
 systemctl enable slop2.service slop2-console.service
 
+[[ ${1:-} == --no-reboot ]] && exit 0
 echo
 echo "Done. Rebooting in 5 seconds."
 sleep 5

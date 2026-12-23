@@ -23,6 +23,7 @@ On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 6. `sudo bash 05-autostart.sh` to start everything at power-on (shuts the Pi down at the end)
 7. `sudo bash 06-display.sh 1` for the touchscreen (reboots at the end)
 8. `./deploy.sh USER@HOST` on the Mac, then `sudo bash slop2/bench/07-ui.sh` on the Pi, to start the [UI](../ui/README.md) at power-on
+9. `sudo bash slop2/bench/08-fast-start.sh try` on the Pi for a faster power-on, used for one start only; then the same with `keep` to make it permanent, or `undo`
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
 `bash start-tidal.sh` and `tmux attach -t ghci`. `bash stop.sh` stops everything.

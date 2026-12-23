@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs as the very first program, before systemd, to load the screen, touch and
+# sound drivers right away. Installed by 08-fast-start.sh. Whatever fails here,
+# the normal system must still start, so nothing is checked.
+PATH=/usr/sbin:/usr/bin
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t tmpfs -o nosuid,nodev,mode=1777,size=50% tmpfs /tmp
+{
+  modprobe -a rp1_mailbox rp1_fw i2c_designware_platform waveshare_panel_regulator \
+    panel_waveshare_dsi_v2 drm_rp1_dsi goodix_ts
+  # udev sets these permissions too, but later.
+  i=0
+  while [ ! -e /dev/fb0 ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
+  chgrp video /dev/fb0 && chmod 660 /dev/fb0
+  chgrp input /dev/input/event* && chmod 660 /dev/input/event*
+  modprobe -a snd_soc_wm8960 designware_i2s snd_soc_simple_card
+} </dev/null >/dev/null 2>&1 &
+exec /sbin/init "$@"

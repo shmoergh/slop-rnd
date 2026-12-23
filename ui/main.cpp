@@ -363,7 +363,9 @@ public:
             draw();
             bool full = now() - lastFull > 2;   // repairs anything drawn over us
             screen.flush(full);
+            if (lastFull == 0) stampFirstPicture();
             if (full) lastFull = now();
+            if (touch < 0) openTouch();         // its driver may load after us
 
             pollfd fds[] = {{0, POLLIN, 0}, {tidal.out, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}};
             poll(fds, 4, dirtyKnob ? 30 : 250);
@@ -372,6 +374,7 @@ public:
             if (fds[1].revents) output();
             if (fds[2].revents & POLLIN) touched();
             if (fds[3].revents & POLLIN) audioStatus();
+            if (!started && ready()) begin();
             if (now() - lastPoll > 1) {
                 lastPoll = now();
                 everySecond();
@@ -401,6 +404,8 @@ private:
     struct Run { string id; Text block; int pattern; bool silent; std::vector<string> output; };
     std::vector<Run> pending;                 // sent to Tidal, not answered yet
     int runs = 0;
+    bool started = false;                     // Tidal and the sound are both up
+    std::vector<Text> waiting;                // blocks run before that
     std::map<Text, Message> messages;         // by the text of their block
     std::map<int, bool> playing;              // pattern number -> muted
     double cps = 0, cpu = -1, cpuTime = -10;
@@ -516,10 +521,35 @@ private:
         tidal.send(":{\n" + encode(code) + "\n:}\nputStrLn \"\\n" + r.id + "\"\ngetcps >>= \\c -> putStrLn (\"@@cps \" ++ show (fromRational (toRational c) :: Double))\n");
     }
 
+    // Seconds since the kernel started, for the startup log.
+    static void stampFirstPicture() {
+        std::ifstream in("/proc/uptime");
+        string uptime;
+        in >> uptime;
+        std::ofstream("/tmp/slop2-screen") << uptime << '\n';
+    }
+
+    void begin() {
+        started = true;
+        std::vector<Text> blocks;
+        blocks.swap(waiting);
+        if (chime && blocks.empty()) submit(U"once $ n \"0 2 4\" # sound \"arpy\" # gain 0.9", U"", 0, true);
+        for (const Text& t : blocks) {
+            messages.erase(t);
+            submit(t, t, patternOf(t), false);
+        }
+        std::ofstream("/tmp/slop2-ready") << "ready\n";
+    }
+
     void runBlock(int at) {
         Block b;
         if (!blockAt(at, b)) return;
         Text t = blockText(b);
+        if (!started) {
+            if (std::find(waiting.begin(), waiting.end(), t) == waiting.end()) waiting.push_back(t);
+            messages[t] = {{U"runs when the sound is ready"}, false};
+            return;
+        }
         messages.erase(t);
         submit(t, t, patternOf(t), false);
     }
@@ -527,6 +557,12 @@ private:
     void toggle(int at) {
         Block b;
         if (!blockAt(at, b)) return;
+        auto queued = std::find(waiting.begin(), waiting.end(), blockText(b));
+        if (queued != waiting.end()) {
+            messages.erase(*queued);
+            waiting.erase(queued);
+            return;
+        }
         int n = patternOf(blockText(b));
         auto it = playing.find(n);
         if (!n || it == playing.end()) { runBlock(at); return; }
@@ -536,6 +572,8 @@ private:
 
     void hush() {
         dirtyKnob = false;
+        for (const Text& t : waiting) messages.erase(t);
+        waiting.clear();
         for (auto& p : playing) if (p.second) submit(decode("unmute " + std::to_string(p.first)), U"", 0, true);
         playing.clear();
         submit(U"hush", U"", 0, true);
@@ -545,6 +583,8 @@ private:
         playing.clear();
         pending.clear();
         messages.clear();
+        waiting.clear();
+        started = chime = false;
         cps = 0;
         tidal.start();
     }
@@ -837,11 +877,6 @@ private:
 
     void everySecond() {
         if (changed && now() - changed > 1) save();
-        if (chime && ready()) {
-            chime = false;
-            submit(U"once $ n \"0 2 4\" # sound \"arpy\" # gain 0.9", U"", 0, true);
-            std::ofstream("/tmp/slop2-ready") << "ready\n";
-        }
         if (cps == 0 && pending.empty() && exists("/tmp/tidal-ready")) submit(U"return ()", U"", 0, true);
         sockaddr_in to{};
         to.sin_family = AF_INET;
