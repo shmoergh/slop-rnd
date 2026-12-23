@@ -19,6 +19,7 @@ On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 3. `bash 03-superdirt.sh`
 4. `sudo bash 04-wm8960.sh` for the WM8960 HAT (reboots at the end)
 5. `bash wm8960-mixer.sh` to route the sound and set a safe volume
+6. `sudo bash 05-autostart.sh` to start everything at power-on (shuts the Pi down at the end)
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
 `bash start-tidal.sh` and `tmux attach -t ghci`. `bash stop.sh` stops everything.
@@ -47,4 +48,21 @@ peaked at 12.3% SuperCollider CPU, 1028 MB of RAM and 48.8 °C, with no swap or
 throttling. Nobody was typing or turning encoders, so repeat it once the UI and
 control panel exist.
 
-Still to measure: power-on to sound, encoder latency.
+### Startup
+
+Power-on to sound: **about 19 s** (stopwatch, one cold start), against a target
+of about 10-15 s. The log on the Pi splits it up:
+
+| Stage | Time |
+| --- | --- |
+| Before Linux starts (stopwatch minus log) | about 5 s |
+| Linux, until the sound HAT is ready | 4.6 s |
+| Tidal and SuperDirt, until the notes play | 9.4 s |
+
+Samples are now read the first time they are played. With the files cleared from
+the disk cache (`evict-cache.py`), that and removing a fixed 2-second wait took
+the stack from 15.3 s to 8.4 s. RAM after startup fell from 1042 MB to about
+590 MB and grows as samples are used. The dropout results above are from before
+this change, with every sample preloaded (`PRELOAD=1`).
+
+Still to measure: encoder latency, and dropouts with samples loaded on demand.
