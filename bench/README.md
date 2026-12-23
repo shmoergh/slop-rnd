@@ -9,6 +9,7 @@ custom is built.
 - Raspberry Pi 5, 2 GB (the architecture doc recommends 4 GB)
 - Raspberry Pi OS Lite, 64-bit, stock kernel
 - Waveshare WM8960 Hi-Fi Sound Card HAT with its small speakers
+- Waveshare 10.1-DSI-TOUCH-A touchscreen on CAM/DISP 1, 5 V from the header on top of the HAT
 
 ## Run it
 
@@ -20,6 +21,7 @@ On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 4. `sudo bash 04-wm8960.sh` for the WM8960 HAT (reboots at the end)
 5. `bash wm8960-mixer.sh` to route the sound and set a safe volume
 6. `sudo bash 05-autostart.sh` to start everything at power-on (shuts the Pi down at the end)
+7. `sudo bash 06-display.sh 1` for the touchscreen (reboots at the end)
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
 `bash start-tidal.sh` and `tmux attach -t ghci`. `bash stop.sh` stops everything.

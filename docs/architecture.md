@@ -69,7 +69,7 @@ Prototype on a standard Pi 5 with off-the-shelf parts. Build the product as a cu
 | Compute | Raspberry Pi 5, 4 GB | CM5 with eMMC; RAM size chosen from measurements |
 | Storage | microSD (A2 class) | On-module eMMC |
 | Audio | USB audio interface or I2S DAC HAT | I2S codec on the carrier board |
-| Display | Off-the-shelf DSI or HDMI panel | DSI panel in the enclosure |
+| Display | Waveshare 10.1-DSI-TOUCH-A, 800×1280, used upright (portrait) | DSI panel in the enclosure |
 | Keyboard | Any USB keyboard | Compact built-in or detachable keyboard (open question) |
 | Controls | RP2040 board, encoders, keys on perfboard | RP2040 and controls on the carrier board or a front-panel PCB |
 | MIDI | USB MIDI from the Pi | Add TRS MIDI in/out on the carrier |
@@ -134,7 +134,7 @@ The biggest risk is the UI effort, not the hardware: a good code editor drawn wi
 
 - [ ] Built-in keyboard, or bring-your-own USB keyboard?
 - [ ] How many encoders, and what do their pages control by default?
-- [ ] Display size and aspect: code-first (wide) or parameter-first (small)?
+- [x] Display size and aspect: 10.1" touchscreen, used upright at 800×1280 (decided 2026-12-23).
 - [ ] Audio inputs (live sampling, effects on external sound), or outputs only?
 - [ ] Which open-hardware licence: CERN-OHL-S or another?
 - [ ] Project name.
