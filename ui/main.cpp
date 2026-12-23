@@ -233,6 +233,7 @@ public:
             dup2(in[0], 0);
             dup2(back[1], 1);
             dup2(back[1], 2);
+            setenv("LC_ALL", "C.UTF-8", 1);   // power-on has no locale; GHC needs UTF-8
             execlp("ghci", "ghci", "-v0", "-ghci-script", boot.c_str(), nullptr);
             _exit(127);
         }
