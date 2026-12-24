@@ -1,0 +1,114 @@
+# The slop2 language
+
+Every line is a word and its value. Lines indented under a line belong to it.
+There are no quotes, dots or commas to get wrong.
+
+```
+tempo 124
+
+kick: 909*4
+
+bass
+  notes ~ 0 ~ 0 [-1 0] ~ 2 0
+  scale a1 minor
+  sound supersquare
+  lpf sine 200 to 900 over 8
+  every 4
+    fast 2
+```
+
+- A **part** starts at the left edge with its name. `kick: 909*4` is short for
+  `kick` with `sound 909*4` under it.
+- `sound`, `notes`, `chords`, `scale`, `root` and `rhythm` can come in any
+  order. Everything else works from top to bottom.
+- `tempo` is in beats per minute, with four beats to a bar.
+- `#` after a space starts a comment.
+- When something is wrong, a message appears under that line, and what was
+  playing before goes on.
+
+## Rhythms
+
+A value fills one bar, and its steps share it equally.
+
+| | |
+| --- | --- |
+| `bd cp` | One after the other |
+| `~` or `-` | Silence |
+| `[bd cp]` | Several in the time of one |
+| `<bd cp>` | A different one each bar |
+| `bd*4` `bd/2` | Faster, slower |
+| `bd!3` `bd@3` `bd _` | Three times; three times as long; twice as long |
+| `bd?` `bd?.2` | Sometimes left out: half the time, 20% of the time |
+| `bd(3,8)` `bd(3,8,2)` | 3 hits spread over 8 steps; starting 2 steps in |
+| `[bd, hh*8]` | Both at once |
+| `[bd \| cp]` | Picks one each bar |
+| `{a b c}%4` | 4 steps a bar, going round |
+| `0 .. 7` | Counts from 0 to 7 |
+| `808oh:1` | Sample number 1 of that sound |
+
+Numbers after `*`, `/`, `:` and inside `( )` can be patterns too: `bd*<2 4>`.
+
+## Sounds and pitch
+
+| | |
+| --- | --- |
+| `sound bd cp` | A folder of samples or a synth |
+| `n 0 3 5` | Sample numbers |
+| `notes c4 eb4 g4` | Note names; middle C is `c4` |
+| `notes 0 2 4` | Steps of the scale, or keys above the root without a scale |
+| `scale a1 minor` | Root and scale; both can be patterns: `scale <a1 f1> minor` |
+| `root a1` | Only the root |
+| `chords am7 fmaj7` | Chords; with `notes 0 1 2` as well, the numbers pick their notes |
+| `rhythm x ~ x x` | When to play |
+| `euclid 3 8` | The same as a rhythm of `x(3,8)` |
+| `octave 1` `transpose 7` `add 2` | Up by octaves, keys, or steps of the scale |
+
+One sound goes along with the rhythm of the notes, and one note with the rhythm
+of the sounds.
+
+## Settings
+
+`gain` `pan` `speed` `length` (seconds) `legato` `attack` `release` `room`
+`size` `delay` `delaytime` `delayfeedback` `lpf` `res` `hpf` `bpf` `crush`
+`coarse` `shape` `distort` `squiz` `vowel` `begin` `end` `cut` and the others
+SuperDirt has.
+
+- `gain .8 .5` can be a pattern.
+- `gain * .8` and `speed + 1` change what is there already.
+- `lpf sine 200 to 900 over 8` moves over 8 bars. Movements: `sine` `cosine`
+  `saw` `isaw` `tri` `square` `rand` `drift`.
+- `notes rand 0 to 7 steps 8` takes 8 values a bar from a movement.
+
+## Changes
+
+| | |
+| --- | --- |
+| `fast 2` `slow 2` `hurry 2` | `hurry` also raises the pitch |
+| `early .25` `late .25` | In bars |
+| `reverse` `palindrome` | Every bar; every other bar |
+| `swing 8` | Delays every second 16th; `swing 8 .3` for more |
+| `repeat 2` | Every note twice, in its own time |
+| `iter 4` `shuffle 4` `scramble 4` `linger .25` | Rearrange the bar |
+| `echo 3 .125 .6` | How many, how far apart, how much quieter each time |
+| `drop .3` `mask <1 0>` | Leave out some notes; some bars |
+| `chop 4` `striate 4` `slice 8 0 3 2` `loopat 2` | Cut and fit samples |
+
+## Now and then
+
+These need lines under them, or one after a colon: `every 4: fast 2`.
+
+| | |
+| --- | --- |
+| `every 4` | The last of every 4 bars |
+| `sometimes` `often` `rarely` `chance .1` | Some of the notes |
+| `bars .3` | Some of the bars |
+| `when <0 0 1>` | Where the pattern is not 0 |
+| `chunk 4` | A quarter of the bar, the next one each time |
+| `off .125` | A copy, that much later |
+| `layer` | A copy at the same time |
+| `right` | The plain part on the left, the changed one on the right |
+| `inside 2` | As if the bar were half as long |
+
+The ideas come from [TidalCycles](https://tidalcycles.org) and
+[Strudel](https://strudel.cc). The code is our own: `ui/language.hpp` reads the
+language, `ui/pattern.hpp` makes the music and `ui/player.hpp` plays it.

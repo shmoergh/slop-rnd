@@ -1,0 +1,19 @@
+kick: bd*8
+  room .3
+  size .7
+
+hats: hh*32
+  pan rand
+
+breaks: breaks125*2
+  chop 8
+  right: reverse
+
+tune: arpy*8
+  n 0 .. 7
+  echo 4 .125 .6
+
+bass: bass3*4
+  striate 16
+  lpf 1200
+  res .2

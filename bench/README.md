@@ -16,20 +16,22 @@ custom is built.
 On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 
 1. `sudo bash 01-system.sh` (reboots at the end)
-2. `bash 02-tidal.sh`
-3. `bash 03-superdirt.sh`
-4. `sudo bash 04-wm8960.sh` for the WM8960 HAT (reboots at the end)
-5. `bash wm8960-mixer.sh` to route the sound and set a safe volume
-6. `sudo bash 05-autostart.sh` to start everything at power-on (shuts the Pi down at the end)
-7. `sudo bash 06-display.sh 1` for the touchscreen (reboots at the end)
-8. `./deploy.sh USER@HOST` on the Mac, then `sudo bash slop2/bench/07-ui.sh` on the Pi, to start the [UI](../ui/README.md) at power-on
-9. `sudo bash slop2/bench/08-fast-start.sh try` on the Pi for a faster power-on, used for one start only; then the same with `keep` to make it permanent, or `undo`
+2. `bash 03-superdirt.sh`
+3. `sudo bash 04-wm8960.sh` for the WM8960 HAT (reboots at the end)
+4. `bash wm8960-mixer.sh` to route the sound and set a safe volume
+5. `sudo bash 05-autostart.sh` to start everything at power-on (shuts the Pi down at the end)
+6. `sudo bash 06-display.sh 1` for the touchscreen (reboots at the end)
+7. `./deploy.sh USER@HOST` on the Mac, then `sudo bash slop2/bench/07-ui.sh` on the Pi, to start the [UI](../ui/README.md) at power-on
+8. `sudo bash slop2/bench/08-fast-start.sh try` on the Pi for a faster power-on, used for one start only; then the same with `keep` to make it permanent, or `undo`
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
-`bash start-tidal.sh` and `tmux attach -t ghci`. `bash stop.sh` stops everything.
+`../ui/ui --play FILE SECONDS`, or `bash start-all.sh` for everything. `bash stop.sh` stops everything.
 `bench.py` records to a file and prints SuperCollider's CPU load.
 
 ## Results
+
+The results up to 2026-12-23 are with Tidal in GHCi, which our own pattern engine
+replaced on 2026-12-24. See git history for its scripts.
 
 2026-12-23. Tidal 1.10.3, SuperDirt v1.7.4-18-ga3046d1, SuperCollider 3.13.0,
 stock kernel, default CPU governor (ondemand).
@@ -104,12 +106,14 @@ from the disk cache (`evict-cache.py`):
 About 325 MB came from the card in small pieces, at a third of its 95 MB/s. Now:
 
 - `ui --readahead` reads the files in one go. `make-readahead.sh` lists them;
-  run it again after updating Tidal or SuperCollider.
+  run it again after updating SuperCollider.
 - SuperDirt's language side, JACK and the audio server start together.
 - Only the samples used in the saved patterns are listed before the sound is
   ready. The rest follow, about 2 seconds later.
 
-Tidal needs 4.3 seconds by itself, which is now most of the wait.
+Tidal needed 4.3 seconds by itself, most of the wait. Without it a start with a
+cold cache took 4.3 seconds (2026-12-24, 1 start), all of it SuperCollider. A real
+power-on is not measured yet.
 
 At a real power-on (one start) the sound was ready 9.4 seconds after Linux
 started, down from 13.1 to 13.5, and 7.3 seconds after the first picture, down

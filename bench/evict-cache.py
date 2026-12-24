@@ -4,8 +4,8 @@ power-on. Stop the stack first. Needs no root."""
 import os
 
 ROOTS = [
-    "~/.local/share/SuperCollider", "~/.local/state/cabal", "/usr/share/SuperCollider",
-    "/usr/lib/SuperCollider", "/usr/lib/ghc", "/usr/lib/aarch64-linux-gnu",
+    "~/.local/share/SuperCollider", "/usr/share/SuperCollider",
+    "/usr/lib/SuperCollider", "/usr/lib/aarch64-linux-gnu",
     "/usr/bin/sclang", "/usr/bin/scsynth", "/usr/bin/jackd",
 ]
 for root in map(os.path.expanduser, ROOTS):

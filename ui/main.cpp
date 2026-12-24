@@ -1,11 +1,15 @@
-// slop2 UI: a Tidal editor drawn as an amber text grid on the framebuffer.
+// slop2 UI: a live-coding editor drawn as an amber text grid on the framebuffer.
 //
-// It owns the GHCi process that runs Tidal, takes keys from its terminal (a
-// console, or SSH through tmux) and reads the touchscreen directly.
+// It reads the code with language.hpp and plays it with player.hpp, takes keys
+// from its terminal (a console, or SSH through tmux) and reads the touchscreen
+// directly.
 //
-// Usage: ui BOOT_TIDAL_HS SESSION_FILE [--chime]
+// Usage: ui SESSION_FILE [--chime]
+//        ui --play FILE SECONDS     without a screen, for tests
 //        ui --readahead LIST
 //        ui --console     on the Pi's own console, see bench/07-ui.sh
+
+#include "player.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -259,180 +263,11 @@ private:
     std::vector<Cell> cells, shown;
 };
 
-// ---------------------------------------------------------------- Tidal
-
-class Tidal {
-public:
-    int out = -1;
-    bool running = false;
-
-    explicit Tidal(string bootFile) : boot(std::move(bootFile)) {
-        log = fopen((string(getenv("HOME")) + "/logs/tidal.log").c_str(), "w");
-        start();
-    }
-
-    void start() {
-        stop();
-        unlink("/tmp/tidal-ready");
-        buffer.clear();
-        int in[2], back[2];
-        if (pipe2(in, O_CLOEXEC) || pipe2(back, O_CLOEXEC)) die("pipe");
-        pid = fork();
-        if (pid == 0) {
-            prctl(PR_SET_PDEATHSIG, SIGKILL);
-            setsid();
-            signal(SIGPIPE, SIG_DFL);
-            dup2(in[0], 0);
-            dup2(back[1], 1);
-            dup2(back[1], 2);
-            setenv("LC_ALL", "C.UTF-8", 1);   // power-on has no locale; GHC needs UTF-8
-            execlp("ghci", "ghci", "-v0", "-ghci-script", boot.c_str(), nullptr);
-            _exit(127);
-        }
-        close(in[0]);
-        close(back[1]);
-        input = in[1];
-        out = back[0];
-        fcntl(out, F_SETFL, O_NONBLOCK);
-        running = true;
-    }
-
-    void stop() {
-        if (pid > 0) {
-            kill(-pid, SIGKILL);
-            waitpid(pid, nullptr, 0);
-        }
-        if (input >= 0) close(input);
-        if (out >= 0) close(out);
-        pid = input = out = -1;
-        running = false;
-    }
-
-    void interrupt() { if (pid > 0) kill(pid, SIGINT); }
-
-    void send(const string& s) {
-        for (size_t at = 0; running && at < s.size();) {
-            ssize_t n = write(input, s.data() + at, s.size() - at);
-            if (n <= 0) break;
-            at += n;
-        }
-    }
-
-    // Returns the complete lines that have arrived.
-    std::vector<string> read() {
-        char chunk[4096];
-        ssize_t n;
-        while ((n = ::read(out, chunk, sizeof chunk)) > 0) {
-            buffer.append(chunk, n);
-            if (log) fwrite(chunk, 1, n, log);
-        }
-        if (log) fflush(log);
-        if (n == 0) stop();
-        std::vector<string> lines;
-        size_t end;
-        while ((end = buffer.find('\n')) != string::npos) {
-            lines.push_back(buffer.substr(0, end));
-            buffer.erase(0, end + 1);
-        }
-        return lines;
-    }
-
-private:
-    string boot, buffer;
-    FILE* log = nullptr;
-    pid_t pid = -1;
-    int input = -1;
-};
-
-// ---------------------------------------------------------------- Lights
-
-// Tidal remembers which characters of a string each note came from, and
-// BootTidal.hs has it send them here just before the note is played. It only
-// knows the place within the string, so every string sent to Tidal is wrapped
-// in a call that adds the string's own place. The line numbers also carry the
-// number of the run, to tell which version of the code a note belongs to.
-static const int LIGHTS_PORT = 57121, RUN_LINES = 1000;
-
-static int openLights() {
-    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    sockaddr_in at{};
-    at.sin_family = AF_INET;
-    at.sin_port = htons(LIGHTS_PORT);
-    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(fd, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0) setenv("SLOP2_LIGHTS", "1", 1);
-    return fd;
-}
-
-static Text markStrings(const Text& code, int run) {
-    Text out;
-    int row = run * RUN_LINES, column = 0;
-    bool inside = false, comment = false;
-    for (size_t i = 0; i < code.size(); i++, column++) {
-        char32_t c = code[i];
-        if (c == U'\n') {
-            out += c;
-            row++;
-            column = -1;
-            inside = comment = false;
-        } else if (comment) out += c;
-        else if (inside) {
-            out += c;
-            if (c == U'\\' && i + 1 < code.size() && code[i + 1] != U'\n') { out += code[++i]; column++; }
-            else if (c == U'"') { out += U')'; inside = false; }
-        } else if (code.compare(i, 3, U"'\"'") == 0) {
-            out += U"'\"'";
-            i += 2;
-            column += 2;
-        } else if (c == U'"') {
-            out += decode("(deltaContext " + std::to_string(column) + " " + std::to_string(row) + " \"");
-            inside = true;
-        } else {
-            comment = code.compare(i, 2, U"--") == 0;
-            out += c;
-        }
-    }
-    return out;
-}
-
-struct Light { int run, line, from, to; double start, end; };
-
-// "#bundle", the time, then "/lights" with the pattern's name, the length in
-// microseconds, the cycle, and the place in the code: column and line, twice.
-static bool readLight(const uint8_t* p, size_t size, Light& light) {
-    auto word = [&](size_t at) { uint32_t v; memcpy(&v, p + at, 4); return ntohl(v); };
-    auto skip = [&](size_t at) { return at + ((strnlen(reinterpret_cast<const char*>(p) + at, size - at) + 4) & ~size_t(3)); };
-    if (size < 28 || memcmp(p, "#bundle", 8) != 0 || memcmp(p + 20, "/lights", 8) != 0) return false;
-    size_t types = 28, at = skip(types);
-    if (at >= size || memcmp(p + types, ",sffiiii", 9) != 0) return false;
-    at = skip(at);
-    if (at + 24 > size) return false;
-    uint32_t raw = word(at);
-    float length;
-    memcpy(&length, &raw, 4);
-    int line = int(word(at + 12)) - 1;
-    light.run = line / RUN_LINES;
-    light.line = line % RUN_LINES;
-    light.from = int(word(at + 8));
-    light.to = int(word(at + 16));
-    if (line < RUN_LINES || light.from < 0) return false;   // not from code in the editor
-
-    // The same rules as SuperDirt: late notes play at once, and a clock that is
-    // far off (it is set from the network some time after power-on) is ignored.
-    // The sound comes out at this time too: scsynth allows for JACK's latency.
-    timespec clock{};
-    clock_gettime(CLOCK_REALTIME, &clock);
-    double wait = double(int64_t(word(8)) - 2208988800 - clock.tv_sec) + word(12) / 4294967296.0 - clock.tv_nsec / 1e9;
-    if (wait > 42) wait = 0.2;
-    light.start = now() + std::max(wait, 0.0);
-    light.end = light.start + std::clamp(length / 1e6, 0.03, 60.0);
-    return true;
-}
-
 // ---------------------------------------------------------------- Knobs
 
 struct Knob {
     const char32_t* label;
-    std::vector<Text> names;   // Tidal names; the first is used for new code
+    std::vector<Text> names;   // the first is used for new code
     double low, high, preset;
     bool logarithmic;
 
@@ -449,7 +284,9 @@ struct Knob {
         else {
             snprintf(s, sizeof s, "%.2f", v);
             string t = s;
-            while (t.back() == '0' && t[t.size() - 2] != '.') t.pop_back();
+            while (t.back() == '0') t.pop_back();       // .5 and 1, not 0.50 and 1.00
+            if (t.back() == '.') t.pop_back();
+            if (t.size() > 1 && t[0] == '0') t.erase(0, 1);
             return decode(t);
         }
         return decode(s);
@@ -457,11 +294,11 @@ struct Knob {
 };
 
 static const std::vector<Knob> KNOBS = {
-    {U"cutoff", {U"cutoff", U"ctf", U"lpf"}, 50, 10000, 2000, true},
-    {U"res", {U"resonance", U"lpq"}, 0, 0.5, 0, false},
+    {U"lpf", {U"lpf", U"cutoff"}, 50, 10000, 2000, true},
+    {U"res", {U"res", U"resonance", U"lpq"}, 0, 0.5, 0, false},
     {U"room", {U"room"}, 0, 1, 0, false},
-    {U"size", {U"size", U"sz"}, 0, 1, 0, false},
-    {U"gain", {U"gain"}, 0, 1.5, 1, false},
+    {U"size", {U"size", U"roomsize"}, 0, 1, 0, false},
+    {U"gain", {U"gain", U"volume", U"vol"}, 0, 1.5, 1, false},
     {U"pan", {U"pan"}, 0, 1, 0.5, false},
     {U"speed", {U"speed"}, 0.25, 4, 1, true},
     {U"delay", {U"delay"}, 0, 0.9, 0, false},
@@ -476,22 +313,51 @@ struct Setting {
 
 // ---------------------------------------------------------------- Editor
 
+// One byte per character, so that columns are the same for the language.
+static string plain(const Text& s) {
+    string out;
+    for (char32_t c : s) out += c < 0x7F ? char(c) : '\x7F';
+    return out;
+}
+
+static std::vector<string> plainLines(const Text& code) {
+    std::vector<string> out;
+    for (size_t at = 0; at < code.size();) {
+        size_t end = std::min(code.find(U'\n', at), code.size());
+        out.push_back(plain(code.substr(at, end - at)));
+        at = end + 1;
+    }
+    return out;
+}
+
+// The synths of SuperDirt. Every other sound is a folder of samples.
+static const std::set<string> SYNTHS = {
+    "super808", "superchip", "superclap", "supercomparator", "superfm", "superfork", "supergong", "supergrind",
+    "superhammond", "superhat", "superhex", "superhoover", "superkick", "supermandolin", "supernoise", "superpiano",
+    "superprimes", "superpwm", "superreese", "supersaw", "supersiren", "supersnare", "supersquare", "superstatic",
+    "supertron", "supervibe", "superwavemechanics", "superzow", "cyclo", "gabor", "imp", "in", "inr", "pmsin", "psin",
+    "soshats", "soskick", "sossnare", "sostoms"};
+
+static bool soundExists(string name) {
+    static const string folder = string(getenv("HOME")) + "/.local/share/SuperCollider/downloaded-quarks/Dirt-Samples/";
+    return SYNTHS.count(name) || !exists(folder.c_str()) || exists((folder + name).c_str());
+}
+
 static bool blank(const Text& s) { return s.find_first_not_of(U" \t") == Text::npos; }
 
 struct Block { int first, last; };   // inclusive line numbers
 
-struct Message { std::vector<Text> lines; bool error; };
+struct Message { std::vector<Text> lines; bool error; int line = -1; };   // line: of the block, or -1 for its end
 
 static volatile sig_atomic_t quit = 0;
 
 class App {
 public:
-    App(const string& boot, string sessionFile, bool playChime)
-        : tidal(boot), file(std::move(sessionFile)), chime(playChime) {
+    App(string sessionFile, bool playChime) : file(std::move(sessionFile)), chime(playChime) {
         load();
         openTouch();
-        std::ifstream(loadTimesFile()) >> loaders[0].expected >> loaders[1].expected;
-        for (Loader& l : loaders) l.expected = std::clamp(l.expected, 1.0, 60.0);
+        std::ifstream(loadTimesFile()) >> loader.expected;
+        loader.expected = std::clamp(loader.expected, 1.0, 60.0);
         scsynth = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     }
 
@@ -506,36 +372,33 @@ public:
             if (full) lastFull = now();
             if (touch < 0) openTouch();         // its driver may load after us
 
-            pollfd fds[] = {{0, POLLIN, 0}, {tidal.out, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {lightsIn, POLLIN, 0}};
+            pollfd fds[] = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
             double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
             for (int events = 1; events;) {         // news of notes to come needs no drawing yet
                 double wait = std::max(std::min(until, nextLight()) - now(), 0.0);
-                events = poll(fds, 5, int(std::ceil(wait * 1000)));
-                if (events > 0 && fds[4].revents) { hearLights(); events--; }
+                events = poll(fds, 4, int(std::ceil(wait * 1000)));
+                if (events > 0 && fds[3].revents) { hearLights(); events--; }
                 else if (events <= 0) break;
                 if (events) break;
                 events = now() < std::min(until, nextLight());
             }
             if (fds[0].revents & POLLIN) keys();
             else if (fds[0].revents & (POLLHUP | POLLERR)) break;
-            if (fds[1].revents) output();
-            if (fds[2].revents & POLLIN) touched();
-            if (fds[3].revents & POLLIN) audioStatus();
+            if (fds[1].revents & POLLIN) touched();
+            if (fds[2].revents & POLLIN) audioStatus();
             if (!started) checkLoading();
             if (now() - lastPoll > (audioRate ? 1 : 0.25)) {
                 lastPoll = now();
                 everySecond();
             }
-            if (dirtyKnob && pending.empty() && now() - lastKnobRun > 0.12) runKnob();
+            if (dirtyKnob && now() - lastKnobRun > 0.04) runKnob();
         }
         save();
-        tidal.stop();
     }
 
 private:
     Screen screen;
-    int lightsIn = openLights();              // before Tidal, which looks for it
-    Tidal tidal;
+    Player player;
     string file;
     bool chime;
 
@@ -549,19 +412,15 @@ private:
     char lastEdit = 0;
     double lastEditTime = 0;
 
-    struct Run { string id; Text block; int pattern; bool silent; std::vector<string> output; int marked = 0; };
-    std::vector<Run> pending;                 // sent to Tidal, not answered yet
     int runs = 0;
-    bool started = false;                     // Tidal and the sound are both up
+    bool started = false;                     // the sound is up
     std::vector<Text> waiting;                // blocks run before that
 
-    // Neither program reports progress while loading, so the bars follow how
-    // long it took last time and only fill up when it is really done.
-    struct Loader { const char32_t* name; const char* marker; double expected; double begun; bool done; };
-    Loader loaders[2] = {{U"supercollider", "/tmp/superdirt-ready", 11, now(), false},
-                         {U"tidal", "/tmp/tidal-ready", 8, now(), false}};
+    // The sound engine does not report progress while loading, so its bar follows
+    // how long it took last time and only fills up when it is really done.
+    struct { double expected = 6, begun = now(); bool done = false; } loader;
 
-    struct Sent { int pattern; std::vector<Text> lines; };
+    struct Sent { string part; std::vector<Text> lines; };
     std::map<int, Sent> sent;                 // the code of recent runs
     std::vector<Light> lights;
     double drawn = 0;
@@ -579,8 +438,8 @@ private:
     int pressed = -1;                         // the button to light up
     double pressedUntil = 0;
     std::map<Text, Message> messages;         // by the text of their block
-    std::map<int, bool> playing;              // pattern number -> muted
-    double cps = 0, cpu = -1, cpuTime = -10;
+    std::map<string, bool> playing;           // part -> muted
+    double cpu = -1, cpuTime = -10;
 
     int scsynth = -1, touch = -1;
     int touchMaxX = 799, touchMaxY = 1279;
@@ -599,8 +458,6 @@ private:
     struct Visual { int line, from, to; int message; Text text; bool error; };   // line -1: a message row
     std::vector<Visual> layout;
 
-    bool ready() const { return exists("/tmp/tidal-ready") && exists("/tmp/superdirt-ready"); }
-
     // ---- file
 
     void load() {
@@ -609,9 +466,8 @@ private:
         string s;
         while (std::getline(in, s)) read.push_back(decode(s));
         if (read.empty())
-            for (const char32_t* t : {U"d1 $ sound \"bd*2 [~ cp]\"", U"   # room 0.2", U"",
-                                      U"d2 $ fast 2 $ sound \"hh*8\"", U"   # gain 0.8", U"",
-                                      U"d3 $ n \"0 .. 7\" # sound \"arpy\"", U"   # cutoff 1200", U"   # room 0.3"})
+            for (const char32_t* t : {U"tempo 120", U"", U"kick: bd*4", U"", U"hats: ~ hh ~ hh", U"  gain .8", U"",
+                                      U"tune: arpy*8", U"  notes 0 .. 7", U"  scale c minor", U"  lpf sine 400 to 3000 over 4", U"  room .3"})
                 read.push_back(t);
         lines = read;
     }
@@ -632,11 +488,14 @@ private:
 
     // ---- blocks
 
+    // A part is a line at the left edge with everything indented under it.
     bool blockAt(int at, Block& b) const {
-        if (at < 0 || at >= int(lines.size()) || blank(lines[at])) return false;
+        if (at < 0 || at >= int(lines.size()) || lines[at].empty()) return false;
+        while (at > 0 && (blank(lines[at]) || lines[at][0] == U' ')) at--;
+        if (blank(lines[at])) return false;
         b.first = b.last = at;
-        while (b.first > 0 && !blank(lines[b.first - 1])) b.first--;
-        while (b.last + 1 < int(lines.size()) && !blank(lines[b.last + 1])) b.last++;
+        for (int i = at + 1; i < int(lines.size()) && (blank(lines[i]) || lines[i][0] == U' '); i++)
+            if (!blank(lines[i])) b.last = i;
         return true;
     }
 
@@ -646,70 +505,80 @@ private:
         return t;
     }
 
-    // 3 for a block that starts with "d3 ", otherwise 0.
-    int patternOf(const Text& t) const {
-        if (t.size() < 3 || t[0] != U'd') return 0;
-        int n = 0;
-        size_t i = 1;
-        while (i < t.size() && t[i] >= U'0' && t[i] <= U'9' && i < 4) n = n * 10 + int(t[i++] - U'0');
-        return i > 1 && n >= 1 && n <= 16 && i < t.size() && (t[i] == U' ' || t[i] == U'$') ? n : 0;
+    // The name of the part a block is, or nothing.
+    static string partOf(const Text& t) { return Compiler::partName(plain(t.substr(0, t.find(U'\n')))); }
+
+    // How far the lines right under a part's name are indented.
+    size_t indentOf(const Block& b) const {
+        for (int i = b.first + 1; i <= b.last; i++) if (!blank(lines[i])) return lines[i].find_first_not_of(U' ');
+        return 2;
     }
 
     Setting find(const Block& b, const Knob& knob) const {
-        for (int i = b.first; i <= b.last; i++) {
-            const Text& l = lines[i];
-            for (size_t at = 0; (at = l.find(U'#', at)) != Text::npos;) {
-                size_t from = l.find_first_not_of(U' ', at + 1);
-                at++;
-                if (from == Text::npos) break;
-                size_t to = from;
-                while (to < l.size() && ((l[to] | 32) >= U'a' && (l[to] | 32) <= U'z')) to++;
-                if (std::find(knob.names.begin(), knob.names.end(), l.substr(from, to - from)) == knob.names.end()) continue;
-                Setting s;
-                s.present = true;
-                s.line = i;
-                size_t value = l.find_first_not_of(U' ', to), end = value;
-                if (value == Text::npos) return s;
-                while (end < l.size() && ((l[end] >= U'0' && l[end] <= U'9') || l[end] == U'.')) end++;
-                s.number = end > value && (end == l.size() || l[end] == U' ' || l[end] == U')');
-                s.from = int(value);
-                s.to = int(end);
-                if (s.number) s.value = atof(encode(l.substr(value, end - value)).c_str());
-                return s;
-            }
+        const size_t indent = indentOf(b);
+        for (int i = b.first + 1; i <= b.last; i++) {
+            const Text l = lines[i].substr(0, Compiler::comment(plain(lines[i])));
+            if (blank(l) || l.find_first_not_of(U' ') != indent) continue;
+            size_t to = std::min(l.find(U' ', indent), l.size());
+            if (std::find(knob.names.begin(), knob.names.end(), l.substr(indent, to - indent)) == knob.names.end()) continue;
+            Setting s;
+            s.present = true;
+            s.line = i;
+            size_t value = l.find_first_not_of(U' ', to), end = l.find_last_not_of(U' ') + 1;
+            if (value == Text::npos) return s;
+            Atom a(plain(l.substr(value, end - value)));
+            s.number = a.numeric;
+            s.value = a.number;
+            s.from = int(value);
+            s.to = int(end);
+            return s;
         }
         return {};
     }
 
     // ---- running code
 
-    void submit(const Text& code, const Text& block, int pattern, bool silent, bool mark = true) {
-        if (!tidal.running || !exists("/tmp/tidal-ready")) return;
-        Run r;
-        r.id = "@@done " + std::to_string(++runs);
-        r.block = block;
-        r.pattern = pattern;
-        r.silent = silent;
-        if (mark && pattern && code.find(U'"') != Text::npos) {
-            r.marked = runs;
-            keepSent(code, pattern);
+    // Reads a block and plays it. When something is wrong with it, what was
+    // playing before goes on.
+    void evaluate(const Text& t) {
+        messages.erase(t);
+        if (messages.size() > 200) messages.clear();
+        Message m{{}, true};
+        try {
+            Program p = Compiler::compile(plainLines(t));
+            if (p.tempo > 0) player.tempo(p.tempo);
+            if (p.part.empty()) return;
+            keepSent(t, p.part, ++runs);
+            player.play(p.part, p.pattern, runs);
+            playing.emplace(p.part, false);
+            Text missing;
+            for (const string& s : p.sounds)
+                if (!soundExists(s)) missing += (missing.empty() ? U"" : U", ") + decode(s);
+            if (!missing.empty()) m.lines.push_back(U"there is no sound called " + missing);
+        } catch (const Mistake& e) {
+            m.lines.push_back(decode(e.text));
+            m.line = e.line;
+        } catch (const TooMuch& e) {
+            m.lines.push_back(decode(e.what()));
         }
-        pending.push_back(r);
-        tidal.send(":{\n" + encode(r.marked ? markStrings(code, r.marked) : code) + "\n:}\nputStrLn \"\\n" + r.id + "\"\ngetcps >>= \\c -> putStrLn (\"@@cps \" ++ show (fromRational (toRational c) :: Double))\n");
+        if (m.lines.empty()) return;
+        messages[t] = m;
+        Block b;
+        if (blockAt(line, b) && blockText(b) == t) follow = true;
     }
 
     // Notes still to come can be from a slightly older version of the code.
-    void keepSent(const Text& code, int pattern) {
+    void keepSent(const Text& code, const string& part, int run) {
         int seen = 0;
         for (auto it = sent.end(); it != sent.begin();)
-            if ((--it)->second.pattern == pattern && ++seen >= 12) it = sent.erase(it);
-        Sent s{pattern, {}};
+            if ((--it)->second.part == part && ++seen >= 12) it = sent.erase(it);
+        Sent s{part, {}};
         for (size_t at = 0; at < code.size();) {
             size_t end = std::min(code.find(U'\n', at), code.size());
             s.lines.push_back(code.substr(at, end - at));
             at = end + 1;
         }
-        sent[runs] = s;
+        sent[run] = s;
     }
 
     // Seconds since the kernel started, for the startup log.
@@ -723,16 +592,13 @@ private:
     static string loadTimesFile() { return string(getenv("HOME")) + "/logs/load-times"; }
 
     void checkLoading() {
-        for (Loader& l : loaders)
-            if (!l.done && exists(l.marker)) {
-                l.done = true;
-                l.expected = now() - l.begun;
-            }
-        if (!loaders[0].done || !loaders[1].done) return;
+        if (!exists("/tmp/superdirt-ready")) return;
+        loader.done = true;
+        loader.expected = now() - loader.begun;
         double uptime = 0;
         std::ifstream("/proc/uptime") >> uptime;
         if (uptime < 60)   // only a power-on is typical, later starts are much faster
-            std::ofstream(loadTimesFile()) << loaders[0].expected << ' ' << loaders[1].expected << '\n';
+            std::ofstream(loadTimesFile()) << loader.expected << '\n';
         begin();
     }
 
@@ -742,15 +608,14 @@ private:
         blocks.swap(waiting);
         foldAt = now() + 0.6;
         if (chime && blocks.empty()) {
-            // Marked, so that the waves can follow its notes.
-            chimeRun = runs + 1;
-            submit(markStrings(U"once $ n \"0 2 4\" # sound \"arpy\" # gain 0.9", chimeRun), U"", 0, true);
+            chimeRun = ++runs;
+            player.play("chime", Compiler::compile({"chime: arpy:0 arpy:2 arpy:4", "  gain .9"}).pattern, chimeRun, true);
             foldAt = now() + 2.5;             // moved when the notes are known
         }
-        for (const Text& t : blocks) {
-            messages.erase(t);
-            submit(t, t, patternOf(t), false);
-        }
+        Block b;                              // the tempo counts from the start
+        for (int i = 0; i < int(lines.size()); i++)
+            if (lines[i].compare(0, 5, U"tempo") == 0 && blockAt(i, b) && partOf(blockText(b)).empty()) evaluate(blockText(b));
+        for (const Text& t : blocks) evaluate(t);
         std::ofstream("/tmp/slop2-ready") << "ready\n";
     }
 
@@ -763,8 +628,7 @@ private:
             messages[t] = {{U"runs when the sound is ready"}, false};
             return;
         }
-        messages.erase(t);
-        submit(t, t, patternOf(t), false);
+        evaluate(t);
     }
 
     void toggle(int at) {
@@ -776,114 +640,34 @@ private:
             waiting.erase(queued);
             return;
         }
-        int n = patternOf(blockText(b));
-        auto it = playing.find(n);
-        if (!n || it == playing.end()) { runBlock(at); return; }
+        string part = partOf(blockText(b));
+        auto it = playing.find(part);
+        if (part.empty() || it == playing.end()) { runBlock(at); return; }
         it->second = !it->second;
-        submit(decode((it->second ? "mute " : "unmute ") + std::to_string(n)), U"", 0, true);
+        player.mute(part, it->second);
     }
 
     void hush() {
         dirtyKnob = false;
         for (const Text& t : waiting) messages.erase(t);
         waiting.clear();
-        for (auto& p : playing) if (p.second) submit(decode("unmute " + std::to_string(p.first)), U"", 0, true);
         playing.clear();
-        submit(U"hush", U"", 0, true);
-    }
-
-    void restart() {
-        playing.clear();
-        pending.clear();
-        messages.clear();
-        waiting.clear();
-        started = chime = false;
-        cps = 0;
-        tidal.start();
-        loaders[1].done = false;
-        loaders[1].begun = panelSince = now();
-        panel = true;
-        foldAt = 1e18;
-        progress = 0;
-        chimeRun = 0;
-    }
-
-    void output() {
-        for (string& l : tidal.read()) {
-            if (l.rfind("@@cps ", 0) == 0) { cps = atof(l.c_str() + 6); continue; }
-            if (pending.empty() || l.find("Connected to SuperDirt") != string::npos) continue;
-            if (l == pending.front().id) {
-                Run r = pending.front();
-                pending.erase(pending.begin());
-                finished(r);
-            } else pending.front().output.push_back(l);
-        }
-        if (!tidal.running) { playing.clear(); pending.clear(); cps = 0; }
-    }
-
-    void finished(const Run& r) {
-        bool error = false;
-        for (const string& l : r.output)
-            if (l.find("error:") != string::npos || l.find("Exception:") != string::npos || l == "Interrupted.") error = true;
-        if (error && r.marked) {
-            sent.erase(r.marked);
-            if (std::find(r.output.begin(), r.output.end(), "Interrupted.") == r.output.end()) {
-                // Once more without the marks, so that the error shows the code
-                // as it was typed, and in case only the marks were the problem.
-                submit(r.block, r.block, r.pattern, r.silent, false);
-                return;
-            }
-        }
-        if (r.silent) return;
-        if (!error && r.pattern) {
-            if (r.block.find(U"silence") != Text::npos) playing.erase(r.pattern);
-            else playing.emplace(r.pattern, false);
-        }
-        Message m{{}, error};
-        Text hints;
-        bool fixes = false;
-        for (string l : r.output) {
-            if (l.find("Suggested fix") != string::npos) fixes = true;
-            if (error && fixes) {                      // collect just the names
-                size_t from = l.find("\u2018"), to = l.find("\u2019");
-                if (from != string::npos && to != string::npos && to > from)
-                    hints += (hints.empty() ? U"" : U", ") + decode(l.substr(from + 3, to - from - 3));
-                continue;
-            }
-            size_t cut = l.find("Exception: ");
-            if (cut != string::npos) l.erase(0, cut + 11);
-            else if (l.find("<interactive>") != string::npos) continue;
-            Text t = decode(l);
-            if (error && l.find("In the ") != string::npos) break;       // GHC's long context
-            size_t from = t.find_first_not_of(U' ');
-            if (from == Text::npos) continue;
-            bool code = !m.lines.empty() && l.find("Exception") == string::npos && (l.find('"') != string::npos || t[from] == U'^');
-            t = code ? t : t.substr(from);
-            if (error && t.rfind(U"Variable not in scope: ", 0) == 0)
-                t = U"unknown: " + t.substr(23, t.find(U" ::") == Text::npos ? Text::npos : t.find(U" ::") - 23);
-            m.lines.push_back(t);
-            if (m.lines.size() == 4) break;
-        }
-        if (error && m.lines.empty()) m.lines.push_back(U"error");
-        if (!hints.empty()) m.lines.push_back(U"did you mean: " + hints);
-        messages.erase(r.block);
-        if (!m.lines.empty()) messages[r.block] = m;
-        Block b;
-        if (blockAt(line, b) && blockText(b) == r.block) follow = true;
-        if (messages.size() > 200) messages.clear();
+        player.hush();
     }
 
     // ---- lights
 
     void hearLights() {
-        uint8_t p[512];
-        ssize_t n;
-        Light light;
-        while ((n = recv(lightsIn, p, sizeof p, 0)) > 0)
-            if (readLight(p, size_t(n), light) && lights.size() < 2000) {
-                lights.push_back(light);
-                if (light.run == chimeRun && started && panel) foldAt = light.start + 0.4;
-            }
+        for (const Light& light : player.lights()) {
+            if (light.run == chimeRun && panel) foldAt = light.start + 0.4;
+            if (lights.size() < 2000) lights.push_back(light);
+        }
+        for (auto& bad : player.troubles()) {
+            playing.erase(bad.first);
+            Block b;
+            for (int i = 0; i < int(lines.size()); i++)
+                if (blockAt(i, b) && b.first == i && partOf(lines[i]) == bad.first) messages[blockText(b)] = {{decode(bad.second)}, true};
+        }
         double t = now();
         lights.erase(std::remove_if(lights.begin(), lights.end(), [&](const Light& l) { return l.end < t - 0.1; }), lights.end());
     }
@@ -908,8 +692,8 @@ private:
         if (l.to > int(old.size()) || l.from >= l.to) return false;
         Block b;
         for (int first = 0; first < int(lines.size()); first = b.last + 1) {
-            if (!blockAt(first, b)) { b.last = first; continue; }
-            if (patternOf(lines[first] + U"\n") != it->second.pattern) continue;
+            if (!blockAt(first, b) || b.last < first) { b.last = first; continue; }
+            if (partOf(lines[first]) != it->second.part) continue;
             if (first + l.line <= b.last) {
                 at = first + l.line;
                 const Text& line = lines[at];
@@ -947,16 +731,30 @@ private:
         remember('x');
         Text rest = lines[line].substr(col);
         size_t indent = std::min(lines[line].find_first_not_of(U' '), lines[line].size());
-        if (blank(lines[line])) indent = 0;
+        if (blank(lines[line])) {                                       // a second Enter leaves the part
+            lines[line].clear();
+            indent = col = 0;
+        }
         indent = std::min(indent, size_t(col));
         lines[line].resize(col);
+        string before = plain(lines[line]);
+        if (blank(rest) && (!Compiler::partName(before).empty() || opens(before))) indent += 2;
         lines.insert(lines.begin() + line + 1, Text(indent, U' ') + rest);
         line++;
         col = int(indent);
     }
 
+    // A line such as "every 4", which needs lines under it.
+    static bool opens(const string& s) {
+        size_t from = s.find_first_not_of(' ');
+        return from != string::npos && BLOCKS.count(s.substr(from, s.find_first_of(" :", from) - from)) && s.find(": ") == string::npos;
+    }
+
     void backspace() {
-        if (col > 0) {
+        if (col > 1 && col % 2 == 0 && blank(lines[line].substr(0, col))) {      // one step of indentation
+            remember('b');
+            lines[line].erase(size_t(col -= 2), 2);
+        } else if (col > 0) {
             remember('b');
             lines[line].erase(size_t(--col), 1);
         } else if (line > 0) {
@@ -1042,8 +840,6 @@ private:
             case 20: toggle(line); return 1;                              // Ctrl+T
             case 11: hush(); return 1;                                    // Ctrl+K
             case 26: undo(); return 1;                                    // Ctrl+Z
-            case 3: if (!pending.empty()) tidal.interrupt(); return 1;    // Ctrl+C
-            case 18: restart(); return 1;                                 // Ctrl+R
             case '\r': case '\n': newline(); return 1;
             case 8: case 127: backspace(); return 1;
             case '\t': insert(U' '); insert(U' '); return 1;
@@ -1107,7 +903,7 @@ private:
                 return;
             }
             Block b;
-            if (!panel && row > knobTop() && blockAt(line, b) && patternOf(blockText(b))) {
+            if (!panel && row > knobTop() && blockAt(line, b) && !partOf(blockText(b)).empty()) {
                 int k = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0);
                 Setting s = find(b, KNOBS[k]);
                 if (!s.present || s.number) {
@@ -1153,7 +949,7 @@ private:
         lastEdit = 0;
     }
 
-    // Writes a knob's value into the code, and plays it if the pattern is on.
+    // Writes a knob's value into the code, and plays it if the part is on.
     void turn(int k, double amount) {
         Block b;
         if (!blockAt(line, b)) return;
@@ -1165,10 +961,10 @@ private:
             lines[s.line].replace(s.from, s.to - s.from, value);
             if (line == s.line && col > s.from) col = s.from + int(value.size());
         } else if (!s.present) {
-            lines.insert(lines.begin() + b.last + 1, U"   # " + knob.names[0] + U" " + value);
+            lines.insert(lines.begin() + b.last + 1, Text(indentOf(b), U' ') + knob.names[0] + U" " + value);
         }
         changed = now();
-        if (playing.count(patternOf(blockText(b)))) dirtyKnob = true;
+        if (playing.count(partOf(blockText(b)))) dirtyKnob = true;
     }
 
     void runKnob() {
@@ -1181,7 +977,6 @@ private:
 
     void everySecond() {
         if (changed && now() - changed > 1) save();
-        if (cps == 0 && pending.empty() && exists("/tmp/tidal-ready")) submit(U"return ()", U"", 0, true);
         sockaddr_in to{};
         to.sin_family = AF_INET;
         to.sin_port = htons(57110);
@@ -1225,9 +1020,9 @@ private:
                 layout.push_back({i, from, std::min(from + width, size), 0, {}, false});
             if (size && size % width == 0 && line == i && col == size) layout.push_back({i, size, size, 0, {}, false});
             Block b;
-            if (blockAt(i, b) && b.last == i) {
+            if (blockAt(i, b) && i <= b.last) {
                 auto it = messages.find(blockText(b));
-                if (it == messages.end()) continue;
+                if (it == messages.end() || i != (it->second.line < 0 ? b.last : std::min(b.first + it->second.line, b.last))) continue;
                 int part = 0;
                 for (const Text& t : it->second.lines) {
                     for (size_t at = 0; at < t.size() && part < 6;) {
@@ -1264,12 +1059,11 @@ private:
         screen.clear();
         screen.text(LEFT, 1, U"slop2", BRIGHT, true);
         Text status;
-        if (!tidal.running) status = U"tidal stopped, ^R restarts";
-        else if (!ready()) status = U"starting";
+        if (!started) status = U"starting";
         else {
-            char s[64];
-            if (cpuTime > now() - 4) snprintf(s, sizeof s, "%.2f cps   cpu %.0f%%", cps, cpu);
-            else snprintf(s, sizeof s, "%.2f cps   no audio", cps);
+            char s[64], load[32] = "no audio";
+            if (cpuTime > now() - 4) snprintf(load, sizeof load, "cpu %.0f%%", cpu);
+            snprintf(s, sizeof s, "%g bpm   %s", std::round(player.tempo() * 10) / 10, load);
             status = decode(s);
         }
         screen.text(screen.cols - 2 - int(status.size()), 1, status, DIM);
@@ -1293,17 +1087,17 @@ private:
                 continue;
             }
             Block b;
-            int pattern = 0;
+            string part;
             Colour colour = AMBER;
             if (blockAt(v.line, b)) {
-                pattern = patternOf(blockText(b));
-                auto it = playing.find(pattern);
+                part = partOf(blockText(b));
+                auto it = playing.find(part);
                 bool on = it != playing.end() && !it->second;
                 colour = on ? AMBER : DIM;
                 if (inBlock && b.first == current.first) colour = BRIGHT;
                 if (on && v.line == b.first && v.from == 0) screen.put(LEFT, row, U'●', colour);
             }
-            int name = pattern && v.line == b.first ? (pattern > 9 ? 3 : 2) : 0;
+            int name = !part.empty() && v.line == b.first ? int(part.size()) : 0;
             for (int c = v.from; c < v.to; c++) {
                 auto it = glow.find({v.line, c});
                 Glow g = it == glow.end() ? NONE : it->second;
@@ -1318,14 +1112,14 @@ private:
 
         if (panel) drawPanel();
         else drawKnobs(inBlock ? &current : nullptr);
-        drawButtons(inBlock ? patternOf(blockText(current)) : 0);
+        drawButtons(inBlock ? partOf(blockText(current)) : "");
         sweep();
         screen.flush(false);
     }
 
-    void drawButtons(int pattern) {
-        auto it = playing.find(pattern);
-        bool muted = pattern && it != playing.end() && it->second;
+    void drawButtons(const string& part) {
+        auto it = playing.find(part);
+        bool muted = it != playing.end() && it->second;
         const Text keys[] = {U"^E", U"^T", U"^K", U"^Z"};
         const Text names[] = {U"run", muted ? U"unmute" : U"mute", U"hush", U"undo"};
         for (int i = 0; i < 4; i++) {
@@ -1391,8 +1185,7 @@ private:
             return;
         }
         double t = drawn - panelSince - (intro ? 0.5 : 0), target = 1, kick = started ? jump() : 0;
-        for (const Loader& l : loaders)
-            if (!l.done) target = std::min(target, std::min(0.95, (drawn - l.begun) / l.expected));
+        if (!loader.done) target = std::min(0.95, (drawn - loader.begun) / loader.expected);
         progress += (target - progress) * 0.25;
 
         const int row = knobTop() - 1, cw = screen.cw, ch = screen.ch;
@@ -1461,26 +1254,29 @@ private:
             screen.text(canvas, left, top + line * ch, name.substr(0, size_t(shown * name.size())), done ? BRIGHT : AMBER);
             if (shown == 1) screen.text(canvas, left + (WIDE - int(value.size())) * cw, top + line * ch, value, done ? BRIGHT : DIM);
         };
-        for (int i = 0; i < 2; i++) {
-            const Loader& l = loaders[1 - i];
-            double amount = l.done ? 1 : std::min((drawn - l.begun) / l.expected, 0.99);
-            Text value = l.done ? U"ok" : drawn - l.begun > 60 ? U"no answer" : decode(std::to_string(int(amount * 100)) + "%");
-            state(i * 2, l.name, value, l.done);
-            if (t < 0.3) continue;
-            int y = top + (i * 2 + 1) * ch + 6, width = WIDE * cw, filled = int(width * amount);
+        double amount = loader.done ? 1 : std::min((drawn - loader.begun) / loader.expected, 0.99);
+        Text value = loader.done ? U"ok" : drawn - loader.begun > 60 ? U"no answer" : decode(std::to_string(int(amount * 100)) + "%");
+        state(0, U"supercollider", value, loader.done);
+        if (t >= 0.3) {
+            int y = top + ch + 6, width = WIDE * cw, filled = int(width * amount);
             canvas.fill(left, y, width, 14, FAINT);
             for (int j = 0; j < 14; j++)                        // slanted stripes
                 for (int x = 0; x < filled; x++)
-                    if ((x + j) % 10 < 6) canvas.fill(left + x, y + j, 1, 1, PALETTE[l.done ? BRIGHT : AMBER]);
+                    if ((x + j) % 10 < 6) canvas.fill(left + x, y + j, 1, 1, PALETTE[loader.done ? BRIGHT : AMBER]);
         }
+        int parts = 0;
+        for (const Text& l : lines) parts += !partOf(l).empty();
+        state(3, U"language", U"ok", true);
+        state(4, U"parts", decode(std::to_string(parts)), parts > 0);
         state(5, U"audio", audioRate ? decode(std::to_string(audioRate / 1000) + " kHz") : U"wait", audioRate);
         state(6, U"queued", decode(std::to_string(waiting.size())), !waiting.empty());
     }
 
     void drawKnobs(const Block* b) {
-        int top = knobTop(), pattern = b ? patternOf(blockText(*b)) : 0, from = LEFT;
-        if (pattern) {
-            Text name = decode("d" + std::to_string(pattern));
+        int top = knobTop(), from = LEFT;
+        Text name = b ? decode(partOf(blockText(*b))) : U"";
+        if (name.size() > 40) name.resize(40);
+        if (!name.empty()) {
             screen.text(LEFT, top, name, BRIGHT, true);
             from += int(name.size()) + 1;
         }
@@ -1490,7 +1286,7 @@ private:
             double in = part(drawn, knobsSince + i * 0.04, KNOBS_IN - 0.32);   // they rise one after another
             if (in == 0) continue;
             const Knob& knob = KNOBS[i];
-            Setting s = pattern ? find(*b, knob) : Setting{};
+            Setting s = !name.empty() ? find(*b, knob) : Setting{};
             int c = LEFT + i % 4 * 14, r = top + 2 + i / 4 * 4;
             screen.text(c, r, knob.label, s.present ? AMBER : DIM);
             Text value = !s.present ? U"" : s.number ? lines[s.line].substr(s.from, s.to - s.from) : U"…";
@@ -1530,11 +1326,47 @@ static int readAhead(const char* list) {
     return 0;
 }
 
+// Plays every part of a file without a screen, for tests, and tells how much
+// time was left for the note that was sent the latest.
+static int playFile(const char* path, double seconds) {
+    std::ifstream in(path);
+    std::vector<std::vector<string>> blocks;
+    for (string l; std::getline(in, l);) {
+        if (blocks.empty() || (!l.empty() && l[0] != ' ')) blocks.push_back({});
+        blocks.back().push_back(l);
+    }
+    double begun = Player::now();
+    Player player;
+    for (auto& b : blocks) {
+        try {
+            Program p = Compiler::compile(b);
+            if (p.tempo > 0) player.tempo(p.tempo);
+            if (!p.part.empty()) player.play(p.part, p.pattern, 1);
+        } catch (const Mistake& m) {
+            fprintf(stderr, "%s: %s\n", b[size_t(m.line)].c_str(), m.text.c_str());
+            return 1;
+        }
+    }
+    printf("read in %.1f ms\n", (Player::now() - begun) * 1000);
+    size_t lit = 0;
+    for (double end = Player::now() + seconds; !quit && Player::now() < end; usleep(50000)) lit += player.lights().size();
+    timespec used{};
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used);
+    printf("least time left %.0f ms, lights %zu, %.2f%% of a core\n", -player.worst() * 1000, lit,
+           (double(used.tv_sec) + double(used.tv_nsec) / 1e9) / (Player::now() - begun) * 100);
+    for (auto& t : player.troubles()) printf("%s: %s\n", t.first.c_str(), t.second.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 4 && string(argv[1]) == "--play") {
+        signal(SIGTERM, [](int) { quit = 1; });
+        return playFile(argv[2], atof(argv[3]));
+    }
     if (argc == 3 && string(argv[1]) == "--readahead") return readAhead(argv[2]);
     if (argc == 2 && string(argv[1]) == "--console") return console();
-    if (argc < 3) {
-        fprintf(stderr, "Usage: %s BOOT_TIDAL_HS SESSION_FILE [--chime]\n", argv[0]);
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s SESSION_FILE [--chime]\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -1547,9 +1379,9 @@ int main(int argc, char** argv) {
         tcsetattr(0, TCSANOW, &raw);
         printf("\033[2J\033[HWhat you type here goes to the slop2 screen.\r\n\r\n"
                "Ctrl+E run   Ctrl+T mute   Ctrl+K hush   Ctrl+Z undo\r\n"
-               "Ctrl+C interrupt   Ctrl+R restart Tidal\r\n\r\n"
+               "\r\n"
                "Leave with Ctrl+B, then D.\r\n");
         fflush(stdout);
     }
-    App(argv[1], argv[2], argc > 3 && string(argv[3]) == "--chime").run();
+    App(argv[1], argc > 2 && string(argv[2]) == "--chime").run();
 }

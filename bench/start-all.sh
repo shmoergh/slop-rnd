@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the UI (which runs Tidal) and the audio on the WM8960 HAT. The UI plays
+# Start the UI (which plays the patterns) and the audio on the WM8960 HAT. The UI plays
 # three notes when everything is ready. Logs seconds since the kernel started
 # to ~/logs/startup.csv (date, begin, sound ready, first picture). slop2.service
 # runs this at power-on, see 07-ui.sh.
@@ -12,10 +12,10 @@ begin=$(up)
 # At power-on this runs before the drivers are ready, so wait for the screen.
 wait_for() { for _ in $(seq 500); do "$@" 2>/dev/null && return; sleep 0.02; done; echo "Gave up on: $*" >&2; }
 
-rm -f /tmp/slop2-screen /tmp/slop2-ready /tmp/superdirt-ready /tmp/tidal-ready
+rm -f /tmp/slop2-screen /tmp/slop2-ready /tmp/superdirt-ready
 wait_for test -w /dev/fb0
 tmux new-session -d -s ui -x 80 -y 24 \
-  "../ui/ui BootTidal.hs $HOME/patterns/session.tidal --chime 2> $HOME/logs/ui.log"
+  "../ui/ui $HOME/patterns/session.slop --chime 2> $HOME/logs/ui.log"
 
 # Read what comes next from the card in one go, but let the UI draw first.
 list=$HOME/.cache/slop2/readahead.txt

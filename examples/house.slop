@@ -1,0 +1,39 @@
+tempo 124
+
+kick: 909*4
+  gain 1.1
+
+clap: ~ cp ~ [cp ~ ~ cp?]
+  gain 1
+  room .2
+  size .4
+
+hats: 808oh*16
+  swing 8
+  gain [.9 .75 1.05 .8]*4
+  pan .6
+
+open: [~ 808oh:1]*4
+  gain 1
+  cut 1
+
+bass
+  notes ~ ~ 0 ~ ~ ~ 0 -2 ~ ~ 0 ~ ~ 3 ~ 0
+  root <a1 a1 f1 g1>
+  sound supersquare
+  swing 8
+  lpf 700
+  gain .9
+  length .14
+
+stabs
+  chords <am7 am7 fmaj7 g6>
+  rhythm t ~ ~ t ~ ~ t ~ ~ ~ t ~ ~ t ~ ~
+  sound supersaw
+  lpf 2230
+  gain .75
+  length .16
+  room .3
+  size .6
+  speed .99
+  delay .58

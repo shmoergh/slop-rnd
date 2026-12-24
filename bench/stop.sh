@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stop Tidal, SuperDirt and JACK, and wait until they are really gone.
-for s in ui ghci superdirt; do tmux kill-session -t "$s" 2>/dev/null; done
+# Stop the UI, SuperDirt and JACK, and wait until they are really gone.
+for s in ui superdirt; do tmux kill-session -t "$s" 2>/dev/null; done
 pkill -x scsynth
 sleep 1
 pkill -x jackd

@@ -4,13 +4,13 @@
 
 ## Goal and principles
 
-Build an open-hardware live-coding instrument: a Raspberry Pi 5 running the original Tidal Cycles stack, with a screen, a keyboard, transport keys and rotary encoders, that boots straight into a custom UI. A commercial version on a Compute Module 5 is a possible later step.
+Build an open-hardware live-coding instrument: a Raspberry Pi 5 with its own music language, with a screen, a keyboard, transport keys and rotary encoders, that boots straight into a custom UI. A commercial version on a Compute Module 5 is a possible later step.
 
-- **Real Tidal, not a port.** Haskell Tidal in GHCi, sending OSC to SuperCollider and SuperDirt. Swapping a layer for a custom engine stays possible, because OSC already separates them.
-- **Stability over minimum latency.** Tidal schedules events ahead of time, so the goal is zero audio dropouts at a ~5 ms buffer, not the smallest buffer possible.
+- **Our own language and pattern engine.** Easier to write than Tidal or Strudel, whose ideas it builds on, and loaded in an instant. It sends OSC to SuperCollider and SuperDirt. This replaced Haskell Tidal in GHCi on 2026-12-24.
+- **Stability over minimum latency.** The player schedules events ahead of time, so the goal is zero audio dropouts at a ~5 ms buffer, not the smallest buffer possible.
 - **Close to the metal where it pays off.** No desktop, no browser: a minimal Linux image, a real-time kernel, a UI drawn straight to the display. No bare-metal rewrite unless measurements demand it.
 - **Pull-the-plug safe.** Read-only system partition; user data on a separate partition.
-- **Open by default.** Hardware, firmware and image build are all published, which also meets the GPL-3 requirements of Tidal and SuperCollider.
+- **Open by default.** Hardware, firmware and image build are all published, which also meets the GPL requirements of SuperCollider and SuperDirt.
 
 ## System architecture
 
@@ -21,24 +21,24 @@ flowchart LR
   subgraph pi["Raspberry Pi 5 · Buildroot Linux, RT kernel"]
     ui["UI shell<br/>editor, eval, parameter pages"]:::own
     bridge["Control bridge<br/>USB MIDI in, OSC out"]:::own
-    tidal["Tidal in GHCi<br/>pattern engine"]
+    engine["Language and<br/>pattern engine"]
     sd["SuperCollider + SuperDirt<br/>synths and sampler"]
     jack["JACK / ALSA<br/>48 kHz"]
   end
   audio["Audio interface<br/>USB now, I2S codec later"]
   screen <--> ui
   panel --> bridge
-  ui <-->|code in, errors out| tidal
+  ui <-->|code in, errors out| engine
   bridge -->|transport keys| ui
   bridge -->|OSC params| sd
-  tidal -->|OSC events| sd
+  engine -->|OSC events| sd
   sd --> jack --> audio
   classDef own stroke:#2a78d6,stroke-width:2px
 ```
 
 Blue outlines mark what this project builds.
 
-Two paths meet at SuperDirt. Typed code goes through Tidal, which schedules events ahead of time. Encoder moves skip Tidal and reach the sound engine directly, so the knobs respond immediately.
+Two paths meet at SuperDirt. Typed code goes through the pattern engine, which schedules events ahead of time. Encoder moves skip it and reach the sound engine directly, so the knobs respond immediately.
 
 ## Software stack
 
@@ -51,14 +51,14 @@ Every layer is off-the-shelf except the UI shell, the control bridge and the con
 | Updates | RAUC or SWUpdate | A/B with automatic rollback |
 | Audio server | JACK (or plain ALSA) | 48 kHz, 256-frame buffer target |
 | Sound engine | SuperCollider (scsynth) + SuperDirt | Synths and sampler; samples on `/data` |
-| Pattern engine | Tidal Cycles in GHCi | Sends OSC to SuperDirt; boot script kept small |
+| Pattern engine | Own code, C++, part of the UI program | Sends OSC to SuperDirt; see [the language](language.md) |
 | UI shell | Own code: C++ or Rust, SDL2 or LVGL on KMS/DRM | Code editor, eval feedback, parameter pages, scope |
-| Control bridge | Own code: daemon mapping USB MIDI to OSC | Encoders to SuperDirt params; transport to Tidal |
+| Control bridge | Own code: daemon mapping USB MIDI to OSC | Encoders to SuperDirt params; transport to the pattern engine |
 | Control firmware | Own code: RP2040 firmware | Scans encoders and keys; USB MIDI class device |
 
-**How the UI talks to Tidal:** the UI shell owns a GHCi process through its stdin and stdout. It sends code blocks for evaluation and shows errors inline. Transport keys map to Tidal commands such as `hush` and `once`.
+**How the UI plays:** the language and the pattern engine are part of the UI program. The player runs in its own thread, so drawing never delays a note.
 
-**Boot order:** the UI and SuperCollider start in parallel, and GHCi loads Tidal in the background. The editor accepts typing before Tidal is ready and evaluates once it is.
+**Boot order:** the UI and SuperCollider start in parallel. The editor accepts typing before the sound is ready and plays once it is.
 
 ## Hardware: prototype vs product
 
@@ -111,10 +111,10 @@ These are working targets, not measurements: phase 1 measures them, and they are
 | Audio dropouts | 0 in a 1-hour stress pattern | Run a dense pattern while turning encoders and typing |
 | Encoder to sound | Under 10 ms | RP2040 USB MIDI, then OSC straight to SuperDirt |
 | Power-on to UI | Under 5 s (Buildroot) | Minimal init, no desktop, UI as the first service |
-| Power-on to sound | About 10–15 s | GHCi loads in the background; the editor is usable before it finishes |
+| Power-on to sound | About 10–15 s | SuperCollider loads in the background; the editor is usable before it finishes |
 | Peak RAM | Under 60% of installed | Measured with the full default sample set loaded |
 
-If GHCi load time misses its target by a wide margin, the first lever is a smaller boot script and a lazily loaded sample set. A custom pattern engine is the last lever, not the first.
+SuperCollider's own start is what is left of the wait.
 
 ## Risks and open questions
 
@@ -124,9 +124,8 @@ The biggest risk is the UI effort, not the hardware: a good code editor drawn wi
 | --- | --- | --- |
 | UI shell scope (editor, highlighting, errors, visuals) | Months of work; it defines the product | Start with a plain editor and eval; add visuals later; consider embedding an existing editor component |
 | RAM headroom on smaller models | Swapping causes audio dropouts | Measure in phase 1; ship a smaller default sample set; 4 GB minimum for the prototype |
-| GHCi startup time | Slow time to first sound | Load in the background; keep the boot script small |
 | Sample licensing | Default SuperDirt samples have mixed licences and cannot ship in a product | Build or commission a CC0 sample pack |
-| Naming and community | Tidal is a community project | No "Tidal" in the product name; talk to the Tidal community early |
+| Naming and community | The ideas come from Tidal and Strudel, which are community projects | Credit them; no "Tidal" or "Strudel" in the product name |
 | Certification (CE, FCC, UKCA) | Cost and time before any sale | CM5 module helps; budget testing for the carrier board |
 | Pi supply and pricing | BOM cost swings | Design for CM5; keep the RAM size flexible |
 

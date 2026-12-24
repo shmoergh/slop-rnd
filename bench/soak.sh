@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dropout test: play a dense pattern with the output muted and log the state of
-# the Pi every minute. Start audio and Tidal first, then:
+# the Pi every minute. Start everything first, then:
 #   tmux new-session -d -s soak "bash soak.sh 60"     minutes, default 60
 # Results go to ~/logs/soak.csv; the volume is restored at the end.
 set -euo pipefail
@@ -11,26 +11,21 @@ out="$HOME/logs/soak.csv"
 
 level() { amixer -c "$card" sget "$1" | sed -nE 's/.*Front Left: Playback ([0-9]+).*/\1/p'; }
 speaker=$(level Speaker) headphone=$(level Headphone)
-tidal() { tmux send-keys -t ghci -l "$1"; tmux send-keys -t ghci Enter; }
 finish() {
-  tidal hush || true
+  kill "$player" 2>/dev/null || true
   sleep 2
   amixer -q -c "$card" sset Speaker "$speaker"
   amixer -q -c "$card" sset Headphone "$headphone"
 }
+player=
 trap finish EXIT
 xruns() { grep -ci xrun "$HOME/logs/jack.log" || true; }
 
 amixer -q -c "$card" sset Speaker 0
 amixer -q -c "$card" sset Headphone 0
 
-tmux send-keys -t ghci C-u
-tidal 'hush'
-tidal 'd1 $ sound "bd*8" # room 0.3 # size 0.7'
-tidal 'd2 $ fast 2 $ sound "hh*16" # pan rand'
-tidal 'd3 $ jux rev $ chop 8 $ sound "breaks125*2"'
-tidal 'd4 $ stut 4 0.6 0.125 $ n "0 .. 7" # sound "arpy"'
-tidal 'd5 $ striate 16 $ sound "bass3*4" # cutoff 1200 # resonance 0.2'
+../ui/ui --play soak.slop $((minutes * 60 + 60)) > "$HOME/logs/soak-player.log" 2>&1 &
+player=$!
 
 start=$(xruns)
 echo "minute,time,dropouts,sc_cpu,ram_used_mb,swap_used_mb,temp_c,throttled" > "$out"

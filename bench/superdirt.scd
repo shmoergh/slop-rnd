@@ -1,4 +1,4 @@
-// Starts SuperDirt, listening for Tidal on port 57120. The audio server is a
+// Starts SuperDirt, listening for notes on port 57120. The audio server is a
 // separate program that start-audio.sh starts at the same time, with the same
 // options as below.
 //
@@ -9,7 +9,7 @@
 var preload = "PRELOAD".getenv == "1";
 var folders = (SuperDirt.filenameSymbol.asString.dirname +/+ "../../Dirt-Samples/*").pathMatch
 	.select { |path| path.endsWith("/") };
-var session = "~/patterns/session.tidal".standardizePath;
+var session = "~/patterns/session.slop".standardizePath;
 var words = if(File.exists(session)) { File.readAllString(session) } { "" }
 	.collect { |c| if(c.isAlphaNum or: { c == $_ }) { c } { $  } }.split($ ).asSet;
 var used = folders.select { |path| words.includes(path.basename) or: { path.basename == "arpy" } };
