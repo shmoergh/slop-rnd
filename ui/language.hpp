@@ -7,18 +7,11 @@
 
 #pragma once
 
-#include "pattern.hpp"
-
-#include <cstring>
-#include <set>
-
-struct Mistake {
-    std::string text;
-    int line, column;
-};
+#include "patch.hpp"
 
 struct Program {
-    std::string part;                          // empty when there is only a tempo
+    std::string part;                          // empty for a tempo or a synth
+    std::shared_ptr<const Patch> patch;        // a synth
     double tempo = 0;                          // beats per minute, 0 when not given
     Pattern pattern;
     std::set<std::string> sounds;
@@ -448,6 +441,12 @@ public:
     static Program compile(const std::vector<std::string>& code) {
         Compiler c;
         c.code = code;
+        size_t first = 0;
+        while (first < code.size() && code[first].find_first_not_of(' ') == std::string::npos) first++;
+        if (first < code.size() && (code[first] == "synth" || code[first].compare(0, 6, "synth ") == 0)) {
+            c.out.patch = std::make_shared<const Patch>(Patch::read(code));
+            return c.out;
+        }
         for (std::string& l : c.code) c.clean(l);
         return c.program();
     }
@@ -458,7 +457,7 @@ public:
         while (i < line.size() && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z') || line[i] == '_' ||
                                    (i && ((line[i] >= '0' && line[i] <= '9') || line[i] == '-')))) i++;
         std::string name = line.substr(0, i);
-        if (name == "tempo" || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
+        if (name == "tempo" || name == "synth" || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
         size_t rest = line.find_first_not_of(' ', i);
         return rest == std::string::npos || line[i] == ':' || line[rest] == '#' ? name : "";
     }

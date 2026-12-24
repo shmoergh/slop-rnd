@@ -56,6 +56,8 @@ Every layer is off-the-shelf except the UI shell, the control bridge and the con
 | Control bridge | Own code: daemon mapping USB MIDI to OSC | Encoders to SuperDirt params; transport to the pattern engine |
 | Control firmware | Own code: RP2040 firmware | Scans encoders and keys; USB MIDI class device |
 
+**Sounds of our own:** the UI sends the modules and wires of a sound to `bench/synths.scd`, which builds a SuperCollider synth of them in about 30 ms. Knobs travel with every note, so turning one builds nothing.
+
 **How the UI plays:** the language and the pattern engine are part of the UI program. The player runs in its own thread, so drawing never delays a note.
 
 **Boot order:** the UI and SuperCollider start in parallel. The editor accepts typing before the sound is ready and plays once it is.

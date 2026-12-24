@@ -66,6 +66,47 @@ Numbers after `*`, `/`, `:` and inside `( )` can be patterns too: `bd*<2 4>`.
 One sound goes along with the rhythm of the notes, and one note with the rhythm
 of the sounds.
 
+## Your own sounds
+
+```
+synth hauler
+  saw .8
+  saw .8
+    detune .12
+  lpf 550 follow env .4
+    res .3
+  drive .2
+  env
+    decay .3
+  out .8
+
+bass
+  notes 0 ~ 0 3
+  root a1
+  sound hauler
+```
+
+The `sound` page on the screen draws this as modules and wires, and writes it
+back. What makes sound is mixed, goes down through the effects in their order,
+then `room` and `delay`, then `out`.
+
+| | |
+| --- | --- |
+| `saw` `tri` `sine` `pulse` `super` `fm` `noise` `sample` | Make sound; the value is the level, or the folder for `sample` |
+| `lpf` `hpf` `bpf` `drive` `fold` `crush` `chorus` | Shape it |
+| `room` `delay` | Put it in a space; one of each |
+| `env` `lfo` `drift` | Move knobs; `lfo 2` takes 2 bars |
+| `out` | The level, `attack`, `decay`, `sustain` and `release` |
+
+- `follow env .4` lets a knob be moved by `env`: by 40% of its way, or down with
+  `-.4`. A knob can follow up to three.
+- The second `saw` is called `saw2`, the second `env` is `env2`.
+- `into out` under a source sends it past the effects before that one.
+- `lpf 900` in a part turns the first knob of the `lpf` in its sound. The same
+  goes for `res`, `hpf`, `bpf`, `crush`, `shape` (the `drive`), `begin`, `room`,
+  `size`, `delay`, `delaytime`, `delayfeedback`, `attack`, `decay` and `release`.
+- A sound of your own wins over a folder of samples with the same name.
+
 ## Settings
 
 `gain` `pan` `speed` `length` (seconds) `legato` `attack` `release` `room`

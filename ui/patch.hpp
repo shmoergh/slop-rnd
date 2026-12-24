@@ -1,0 +1,539 @@
+// Patches: sounds made of modules and wires, written in the code as
+//
+//   synth hauler
+//     saw .8
+//     lpf 550 follow env .5
+//       res .3
+//     env
+//       decay .3
+//     out .8
+//
+// The sources are mixed and go down through the effects to the output. Movers
+// make no sound: any knob can follow one of them. This file knows the modules,
+// reads and writes the code, and tells the sound engine what to build. Knobs
+// are sent along with every note, so only new wires need building.
+
+#pragma once
+
+#include "pattern.hpp"
+
+#include <cstring>
+#include <set>
+
+struct Mistake {
+    std::string text;
+    int line, column;
+};
+
+// ---------------------------------------------------------------- Modules
+
+struct Dial {
+    enum Curve { LINEAR, LOG, WHOLE, CHOICE };
+
+    std::string word;
+    double low = 0, high = 1, preset = 0;
+    Curve curve = LINEAR;
+    std::string control;                       // a line in a part that sets this, by the sound engine's name
+    std::vector<std::string> choices;
+
+    double toAmount(double v) const {
+        if (curve == CHOICE) return 0;
+        if (curve == LOG) return std::clamp(std::log(std::max(v, low) / low) / std::log(high / low), 0.0, 1.0);
+        return std::clamp((v - low) / (high - low), 0.0, 1.0);
+    }
+    double toValue(double a) const {
+        a = std::clamp(a, 0.0, 1.0);
+        double v = curve == LOG ? low * std::pow(high / low, a) : low + a * (high - low);
+        return curve == WHOLE ? std::round(v) : v;
+    }
+};
+
+struct Kind {
+    enum Role { SOURCE, MOVER, EFFECT, SPACE, OUT };
+
+    std::string word;
+    Role role;
+    bool bare;                                 // no value after the word itself
+    std::vector<Dial> dials;                   // unless bare, the first is that value
+};
+
+inline const std::vector<Kind>& kinds() {
+    using D = Dial;
+    static const D level{"level", 0, 1, .8, D::LINEAR, "", {}}, octave{"octave", -3, 3, 0, D::WHOLE, "", {}},
+        tune{"tune", -12, 12, 0, D::WHOLE, "", {}}, detune{"detune", -1, 1, 0, D::LINEAR, "", {}};
+    static const std::vector<Kind> all = {
+        {"saw", Kind::SOURCE, false, {level, octave, tune, detune}},
+        {"pulse", Kind::SOURCE, false, {level, {"width", .05, .95, .5, D::LINEAR, "", {}}, octave, tune, detune}},
+        {"tri", Kind::SOURCE, false, {level, octave, tune, detune}},
+        {"sine", Kind::SOURCE, false, {level, octave, tune, detune}},
+        {"super", Kind::SOURCE, false, {level, {"spread", 0, 1, .3, D::LINEAR, "", {}}, octave, tune}},
+        {"fm", Kind::SOURCE, false, {level, {"ratio", .5, 12, 2, D::LINEAR, "", {}}, {"depth", 0, 10, 2, D::LINEAR, "", {}}, octave, tune}},
+        {"noise", Kind::SOURCE, false, {level, {"colour", 0, 1, 1, D::LINEAR, "", {}}}},
+        {"sample", Kind::SOURCE, false, {{"sample", 0, 1, 0, D::CHOICE, "", {}}, {"n", 0, 63, 0, D::WHOLE, "", {}}, level,
+                                         {"begin", 0, 1, 0, D::LINEAR, "begin", {}}, octave, tune}},
+        {"lpf", Kind::EFFECT, false, {{"lpf", 30, 16000, 1200, D::LOG, "cutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "resonance", {}}}},
+        {"hpf", Kind::EFFECT, false, {{"hpf", 20, 8000, 200, D::LOG, "hcutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "hresonance", {}}}},
+        {"bpf", Kind::EFFECT, false, {{"bpf", 30, 12000, 800, D::LOG, "bandf", {}}, {"res", 0, 1, .3, D::LINEAR, "bandq", {}}}},
+        {"drive", Kind::EFFECT, false, {{"drive", 0, 1, .3, D::LINEAR, "shape", {}}}},
+        {"fold", Kind::EFFECT, false, {{"fold", 0, 1, .3, D::LINEAR, "", {}}}},
+        {"crush", Kind::EFFECT, false, {{"crush", 1, 16, 8, D::LINEAR, "crush", {}}}},
+        {"chorus", Kind::EFFECT, false, {{"chorus", 0, 1, .4, D::LINEAR, "", {}}, {"rate", .05, 8, .5, D::LOG, "", {}}}},
+        {"room", Kind::SPACE, false, {{"room", 0, 1, .3, D::LINEAR, "room", {}}, {"size", 0, 1, .6, D::LINEAR, "size", {}}}},
+        {"delay", Kind::SPACE, false, {{"delay", 0, .9, .3, D::LINEAR, "delay", {}}, {"time", .02, 1, .25, D::LOG, "delaytime", {}},
+                                       {"feedback", 0, .9, .4, D::LINEAR, "delayfeedback", {}}}},
+        {"env", Kind::MOVER, true, {{"attack", .001, 4, .001, D::LOG, "", {}}, {"decay", .005, 4, .3, D::LOG, "", {}},
+                                    {"sustain", 0, 1, 0, D::LINEAR, "", {}}, {"release", .005, 4, .1, D::LOG, "", {}}}},
+        {"lfo", Kind::MOVER, false, {{"lfo", .125, 32, 1, D::LOG, "", {}},
+                                     {"shape", 0, 1, 0, D::CHOICE, "", {"sine", "tri", "saw", "square", "random"}}}},
+        {"drift", Kind::MOVER, false, {{"drift", .125, 32, 2, D::LOG, "", {}}}},
+        {"out", Kind::OUT, false, {level, {"attack", .001, 4, .001, D::LOG, "attack", {}}, {"decay", .005, 4, .3, D::LOG, "decay", {}},
+                                   {"sustain", 0, 1, .7, D::LINEAR, "", {}}, {"release", .005, 4, .1, D::LOG, "release", {}}}},
+    };
+    return all;
+}
+
+inline const Kind* kindOf(const std::string& word) {
+    for (const Kind& k : kinds()) if (k.word == word) return &k;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------- One sound
+
+struct Follow { std::string mover; double amount; };
+
+struct Position {                              // where a dial of a module stands
+    double value = 0;
+    std::string choice;
+    std::vector<Follow> follows;
+    bool written = false;                      // in the code, even when it is the usual value
+    std::string comment;
+    std::vector<std::string> above;            // comment lines before it
+};
+
+struct Module {
+    const Kind* kind = nullptr;
+    std::string id;                            // "saw", "saw2"
+    std::vector<Position> dials;
+    std::string into;                          // the effect a source goes to, or empty for the first
+    std::string comment;
+    std::vector<std::string> above;
+
+    explicit Module(const Kind* k) : kind(k) {
+        for (const Dial& d : k->dials) {
+            Position p;
+            p.value = d.preset;
+            if (d.curve == Dial::CHOICE) p.choice = d.choices.empty() ? "breaks125" : d.choices[0];
+            dials.push_back(p);
+        }
+        if (!k->bare) dials[0].written = true;
+    }
+    bool is(Kind::Role r) const { return kind->role == r; }
+};
+
+inline std::string writeNumber(double v) {
+    char s[32];
+    snprintf(s, sizeof s, std::fabs(v) >= 100 ? "%.0f" : std::fabs(v) >= 10 ? "%.1f" : std::fabs(v) >= 1 ? "%.2f" : "%.3f", v);
+    std::string t = s;
+    if (t.find('.') != std::string::npos) {
+        while (t.back() == '0') t.pop_back();
+        if (t.back() == '.') t.pop_back();
+    }
+    if (t == "-0") t = "0";
+    if (t.size() > 1 && t[0] == '0') t.erase(0, 1);
+    if (t.size() > 2 && t.compare(0, 2, "-0") == 0) t.erase(1, 1);
+    return t;
+}
+
+class Patch {
+public:
+    static constexpr size_t MOST = 16;
+
+    std::string name;
+    std::vector<Module> modules;
+
+    Module* find(const std::string& id) {
+        for (Module& m : modules) if (m.id == id) return &m;
+        return nullptr;
+    }
+    const Module* find(const std::string& id) const { return const_cast<Patch*>(this)->find(id); }
+
+    // The way of the sound: the effects as written, then room and delay, then out.
+    std::vector<const Module*> chain() const {
+        std::vector<const Module*> all;
+        for (auto role : {Kind::EFFECT, Kind::SPACE, Kind::OUT}) for (const Module& m : modules) if (m.is(role)) all.push_back(&m);
+        return all;
+    }
+    // Where a source goes in. Room and delay always take everything.
+    std::string goesInto(const Module& source) const {
+        const Module* wanted = source.into.empty() ? nullptr : find(source.into);
+        if (wanted && (wanted->is(Kind::EFFECT) || wanted->is(Kind::OUT))) return wanted->id;
+        for (const Module* m : chain()) if (m->is(Kind::EFFECT) || m->is(Kind::OUT)) return m->id;
+        return "out";
+    }
+
+    // ---- editing
+
+    // Adds a module at a sensible place and returns its name.
+    std::string add(const std::string& word) {
+        const Kind* k = kindOf(word);
+        if (!k || modules.size() >= MOST || (k->role == Kind::SPACE && find(word)) || k->role == Kind::OUT) return "";
+        size_t at = 0;
+        for (size_t i = 0; i < modules.size(); i++) if (modules[i].kind->role != Kind::OUT && order(modules[i].kind->role) <= order(k->role)) at = i + 1;
+        Module m(k);
+        m.id = "?";
+        modules.insert(modules.begin() + long(at), m);
+        rename();
+        return modules[at].id;
+    }
+
+    void remove(const std::string& id) {
+        const Module* m = find(id);
+        if (!m || m->is(Kind::OUT)) return;
+        for (Module& other : modules) {
+            if (other.into == id) other.into.clear();
+            for (Position& p : other.dials)
+                p.follows.erase(std::remove_if(p.follows.begin(), p.follows.end(), [&](const Follow& f) { return f.mover == id; }), p.follows.end());
+        }
+        modules.erase(modules.begin() + (m - &modules[0]));
+        rename();
+    }
+
+    // Lets a dial follow a mover. False if it does so already or cannot.
+    bool follow(const std::string& mover, const std::string& id, size_t dial, double amount = .3) {
+        Module *from = find(mover), *to = find(id);
+        if (!from || !to || !from->is(Kind::MOVER) || !canFollow(*to, dial)) return false;
+        Position& p = to->dials[dial];
+        for (const Follow& f : p.follows) if (f.mover == mover) return false;
+        if (p.follows.size() >= 3) return false;
+        p.follows.push_back({mover, amount});
+        return true;
+    }
+    static bool canFollow(const Module& m, size_t dial) {
+        if (dial >= m.dials.size() || m.is(Kind::MOVER) || m.is(Kind::SPACE)) return false;
+        const Dial& d = m.kind->dials[dial];
+        return d.curve != Dial::CHOICE && d.word != "n" && !(m.is(Kind::OUT) && dial > 0);
+    }
+    // The dial a wire to a module as a whole goes to.
+    static size_t mainDial(const Module& m) { return m.kind->word == "sample" ? 2 : 0; }
+
+    // Puts one effect right before another.
+    bool moveBefore(const std::string& id, const std::string& other) {
+        const Module *a = find(id), *b = find(other);
+        if (!a || !b || a == b || !a->is(Kind::EFFECT) || !b->is(Kind::EFFECT)) return false;
+        size_t from = size_t(a - &modules[0]), to = size_t(b - &modules[0]);
+        Module m = modules[from];
+        modules.erase(modules.begin() + long(from));
+        modules.insert(modules.begin() + long(to), m);      // takes its place, from either side
+        rename();
+        return true;
+    }
+
+    // ---- code
+
+    static Patch read(const std::vector<std::string>& code);
+    std::vector<std::string> write() const {
+        std::vector<std::string> out{"synth " + name + comment};
+        for (const Module& m : modules) {
+            for (const std::string& c : m.above) out.push_back("  " + c);
+            out.push_back("  " + m.kind->word + (m.kind->bare ? "" : " " + value(m, 0)) + m.comment);
+            for (size_t i = m.kind->bare ? 0 : 1; i < m.dials.size(); i++) {
+                const Position& p = m.dials[i];
+                const Dial& d = m.kind->dials[i];
+                bool usual = d.curve == Dial::CHOICE ? p.choice == d.choices[0] : writeNumber(p.value) == writeNumber(d.preset);
+                if (usual && !p.written && p.follows.empty()) continue;
+                for (const std::string& c : p.above) out.push_back("    " + c);
+                out.push_back("    " + d.word + " " + value(m, i) + p.comment);
+            }
+            if (!m.into.empty()) out.push_back("    into " + m.into);
+        }
+        for (const std::string& c : below) out.push_back("  " + c);
+        return out;
+    }
+
+    // ---- the sound engine
+
+    // Sent as "s", so that it can't clash with a folder of samples.
+    static std::string engineName(const std::string& name) { return "z_" + name; }
+    // Not one letter before the "_": SuperCollider would leave that out.
+    static std::string argument(const Module& m, size_t dial, const std::string& mover = "") {
+        return "zz_" + m.id + "_" + m.kind->dials[dial].word + (mover.empty() ? "" : "_" + mover);
+    }
+
+    // What to build, as a flat list for sclang, see bench/synths.scd. It is the
+    // same for as long as only knobs are turned.
+    std::vector<Atom> description() const {
+        std::vector<Atom> out{Atom(engineName(name))};
+        auto say = [&](const std::string& s) { Atom a; a.word = s; out.push_back(a); };
+        for (auto role : {Kind::MOVER, Kind::SOURCE, Kind::EFFECT, Kind::OUT})
+            for (const Module& m : modules) {
+                if (!m.is(role)) continue;
+                say("module");
+                say(m.kind->word);
+                say(m.id);
+                say(role == Kind::SOURCE ? goesInto(m) : "-");
+                for (size_t i = 0; i < m.dials.size(); i++) {
+                    const Dial& d = m.kind->dials[i];
+                    if (d.curve == Dial::CHOICE || d.word == "n") {
+                        say("choice");
+                        say(d.word);
+                        say(d.curve == Dial::CHOICE ? m.dials[i].choice : std::to_string(int(m.dials[i].value)));
+                        continue;
+                    }
+                    say("dial");
+                    say(d.word);
+                    say(argument(m, i));
+                    out.push_back(Atom(d.low));
+                    out.push_back(Atom(d.high));
+                    out.push_back(Atom(double(d.curve)));
+                    for (const Follow& f : m.dials[i].follows) { say("follow"); say(f.mover); say(argument(m, i, f.mover)); }
+                }
+            }
+        say("end");
+        return out;
+    }
+
+    // Adds what the sound needs to know for one note. "length" is how long the
+    // key is held; the note lasts longer when it fades out slowly.
+    void prepare(Controls& c, double length) const {
+        auto it = c.find("sustain");
+        if (it != c.end()) length = it->second.number;
+        else if ((it = c.find("legato")) != c.end()) length *= it->second.number;
+        c.erase("legato");
+        std::set<std::string> used;
+        double attack = 0, decay = 0, release = 0;
+        for (const Module& m : modules)
+            for (size_t i = 0; i < m.dials.size(); i++) {
+                const Dial& d = m.kind->dials[i];
+                if (d.curve == Dial::CHOICE || d.word == "n") continue;
+                double v = m.dials[i].value;
+                auto own = d.control.empty() ? c.end() : c.find(d.control);
+                if (own != c.end() && own->second.numeric) { v = own->second.number; used.insert(d.control); }
+                if (m.is(Kind::SPACE)) { c[d.control] = Atom(v); used.erase(d.control); continue; }
+                if (m.is(Kind::OUT) && d.word == "attack") attack = v;
+                if (m.is(Kind::OUT) && d.word == "decay") decay = v;
+                if (m.is(Kind::OUT) && d.word == "release") release = v;
+                c[argument(m, i)] = Atom(d.toAmount(v));
+                for (const Follow& f : m.dials[i].follows) c[argument(m, i, f.mover)] = Atom(f.amount);
+            }
+        for (const std::string& u : used) c.erase(u);          // done here, not once more by SuperDirt
+        c["held"] = Atom(length);
+        c["sustain"] = Atom(std::max(length, attack + decay) + release + .03);
+        c["s"] = Atom(engineName(name));
+        c["s"].numeric = false;
+    }
+
+private:
+    std::string comment;
+    std::vector<std::string> below;
+
+    static int order(Kind::Role r) { return r == Kind::SOURCE ? 0 : r == Kind::EFFECT ? 1 : r == Kind::SPACE ? 2 : r == Kind::MOVER ? 3 : 4; }
+
+    static std::string value(const Module& m, size_t dial) {
+        const Position& p = m.dials[dial];
+        std::string out = m.kind->dials[dial].curve == Dial::CHOICE ? p.choice : writeNumber(p.value);
+        for (const Follow& f : p.follows) out += " follow " + f.mover + " " + writeNumber(f.amount);
+        return out;
+    }
+
+    // Numbers the modules in order, and keeps the wires on the right ones.
+    void rename() {
+        std::map<std::string, int> count;
+        std::map<std::string, std::string> names;
+        for (Module& m : modules) {
+            int n = ++count[m.kind->word];
+            std::string id = m.kind->word + (n > 1 ? std::to_string(n) : "");
+            names[m.id] = id;
+            m.id = id;
+        }
+        for (Module& m : modules) {
+            if (!m.into.empty()) m.into = names.count(m.into) ? names[m.into] : "";
+            for (Position& p : m.dials) for (Follow& f : p.follows) if (names.count(f.mover)) f.mover = names[f.mover];
+        }
+    }
+    friend class PatchReader;
+};
+
+// ---------------------------------------------------------------- Reading
+
+class PatchReader {
+public:
+    explicit PatchReader(const std::vector<std::string>& lines) : code(lines) {}
+
+    Patch read() {
+        size_t n = 0;
+        while (n < code.size() && blank(code[n])) n++;
+        std::string head = split(n);
+        words = pieces(head);
+        if (words.size() < 2) fail("a synth needs a name, like: synth hauler", n, 0);
+        if (words.size() > 2) fail("the name of a synth is one word", n, words[2].at);
+        for (char c : words[1].text) if (!strchr("abcdefghijklmnopqrstuvwxyz0123456789", c) || !(words[1].text[0] >= 'a'))
+            fail("the name of a synth has only small letters and numbers", n, words[1].at);
+        if (words[1].text.size() > 20) fail("this name is too long", n, words[1].at);
+        out.name = words[1].text;
+        out.comment = note;
+
+        size_t outer = 0, inner = 0;
+        std::vector<std::string> above;
+        for (n++; n < code.size(); n++) {
+            if (blank(code[n])) continue;
+            size_t indent = code[n].find_first_not_of(' ');
+            if (code[n][indent] == '#') { above.push_back(code[n].substr(indent)); continue; }
+            words = pieces(split(n));
+            if (!indent) fail("this line should start under the one above it", n, 0);
+            if (!outer) outer = indent;
+            if (indent == outer) { inner = 0; module(n, above); }
+            else {
+                if (!inner) inner = indent;
+                if (indent != inner || indent < outer) fail("this line should start under the one above it", n, indent);
+                dial(n, above);
+            }
+            above.clear();
+        }
+        out.below = above;
+        finish();
+        return out;
+    }
+
+private:
+    struct Piece { std::string text; size_t at; };
+    struct Wire { size_t line, at; std::string to; bool mover; };
+
+    const std::vector<std::string>& code;
+    Patch out;
+    std::vector<Piece> words;
+    std::string note;                          // the comment at the end of the line
+    std::vector<Wire> wires;                   // checked when all modules are known
+
+    [[noreturn]] static void fail(const std::string& text, size_t line, size_t at) { throw Mistake{text, int(line), int(at)}; }
+    static bool blank(const std::string& s) { return s.find_first_not_of(' ') == std::string::npos; }
+
+    std::string split(size_t n) {
+        const std::string& l = code[n];
+        size_t end = l.size();
+        for (size_t i = 1; i < l.size(); i++) if (l[i] == '#' && l[i - 1] == ' ') { end = i; break; }
+        note = end < l.size() ? " " + l.substr(end) : "";
+        return l.substr(0, end);
+    }
+
+    static std::vector<Piece> pieces(const std::string& s) {
+        std::vector<Piece> all;
+        for (size_t i = 0; (i = s.find_first_not_of(' ', i)) != std::string::npos;) {
+            size_t end = std::min(s.find(' ', i), s.size());
+            all.push_back({s.substr(i, end - i), i});
+            i = end;
+        }
+        return all;
+    }
+
+    static std::string list(const std::vector<std::string>& all) {
+        std::string s;
+        for (const std::string& w : all) s += (s.empty() ? "" : ", ") + w;
+        return s;
+    }
+
+    void module(size_t n, const std::vector<std::string>& above) {
+        const Kind* k = kindOf(words[0].text);
+        if (!k) {
+            std::vector<std::string> known;
+            for (const Kind& kind : kinds()) known.push_back(kind.word);
+            fail("I don't know the module " + words[0].text + ". There are: " + list(known), n, words[0].at);
+        }
+        if (out.modules.size() >= Patch::MOST) fail("a synth has at most 16 modules", n, words[0].at);
+        if (k->role == Kind::SPACE || k->role == Kind::OUT)
+            for (const Module& m : out.modules) if (m.kind == k) fail("there is one " + k->word + " in a synth", n, words[0].at);
+        Module m(k);
+        int same = 1;
+        for (const Module& other : out.modules) same += other.kind == k;
+        m.id = k->word + (same > 1 ? std::to_string(same) : "");
+        m.comment = note;
+        m.above = above;
+        out.modules.push_back(m);
+        if (k->bare) {
+            if (words.size() > 1) fail(k->word + " has no value itself. Write attack, decay, sustain or release under it", n, words[1].at);
+        } else if (words.size() > 1) set(n, 0);
+    }
+
+    void dial(size_t n, const std::vector<std::string>& above) {
+        Module& m = out.modules.back();
+        const std::string& w = words[0].text;
+        if (w == "into") {
+            if (!m.is(Kind::SOURCE)) fail("only something that makes sound goes into something else", n, words[0].at);
+            if (words.size() != 2) fail("into needs the name of an effect, like: into drive", n, words[0].at);
+            m.into = words[1].text;
+            wires.push_back({n, words[1].at, m.into, false});
+            return;
+        }
+        for (size_t i = m.kind->bare ? 0 : 1; i < m.dials.size(); i++)
+            if (m.kind->dials[i].word == w) {
+                m.dials[i].written = true;
+                m.dials[i].comment = note;
+                m.dials[i].above = above;
+                set(n, i);
+                return;
+            }
+        std::vector<std::string> known;
+        for (size_t i = m.kind->bare ? 0 : 1; i < m.dials.size(); i++) known.push_back(m.kind->dials[i].word);
+        if (m.is(Kind::SOURCE)) known.push_back("into");
+        fail(m.kind->word + " has no " + w + (known.empty() ? "" : ". It has: " + list(known)), n, words[0].at);
+    }
+
+    double number(size_t n, size_t i, const std::string& after) {
+        if (i >= words.size()) fail(after + " needs a number after it", n, words.back().at);
+        Atom a(words[i].text);
+        if (!a.numeric) fail(after + " needs a number, not " + words[i].text, n, words[i].at);
+        return a.number;
+    }
+
+    // Reads "550 follow env .5 follow lfo .2" for one dial.
+    void set(size_t n, size_t dial) {
+        Module& m = out.modules.back();
+        const Dial& d = m.kind->dials[dial];
+        Position& p = m.dials[dial];
+        if (words.size() < 2) fail(d.word + " needs a value after it", n, words[0].at);
+        if (d.curve == Dial::CHOICE) {
+            p.choice = words[1].text;
+            size_t colon = p.choice.find(':');
+            if (d.word == "sample" && colon != std::string::npos) {
+                Atom number(p.choice.substr(colon + 1));
+                m.dials[1].value = number.numeric ? number.number : 0;
+                m.dials[1].written = true;
+                p.choice.resize(colon);
+            }
+            if (!d.choices.empty() && std::find(d.choices.begin(), d.choices.end(), p.choice) == d.choices.end())
+                fail(d.word + " can be: " + list(d.choices), n, words[1].at);
+        } else {
+            p.value = number(n, 1, d.word);
+            if (p.value < d.low - 1e-9 || p.value > d.high + 1e-9)
+                fail(d.word + " goes from " + writeNumber(d.low) + " to " + writeNumber(d.high), n, words[1].at);
+        }
+        for (size_t i = 2; i < words.size(); i += 3) {
+            if (words[i].text != "follow") fail("after a value I know only: follow env .5", n, words[i].at);
+            if (i + 1 >= words.size()) fail("follow needs a mover, like: follow env .5", n, words[i].at);
+            if (!Patch::canFollow(m, dial)) fail(d.word + " can't follow anything", n, words[i].at);
+            for (const Follow& f : p.follows) if (f.mover == words[i + 1].text) fail(d.word + " follows " + f.mover + " already", n, words[i + 1].at);
+            double amount = number(n, i + 2, "follow " + words[i + 1].text);
+            if (std::fabs(amount) > 1) fail("follow goes from -1 to 1", n, words[i + 2].at);
+            p.follows.push_back({words[i + 1].text, amount});
+            wires.push_back({n, words[i + 1].at, words[i + 1].text, true});
+            if (p.follows.size() > 3) fail("a knob can follow 3 movers", n, words[i].at);
+        }
+    }
+
+    void finish() {
+        for (const Wire& w : wires) {
+            const Module* m = out.find(w.to);
+            if (w.mover && (!m || !m->is(Kind::MOVER))) fail("there is no mover called " + w.to + " here. Add a line like: env", w.line, w.at);
+            if (!w.mover && (!m || !(m->is(Kind::EFFECT) || m->is(Kind::OUT)))) fail("there is no effect called " + w.to + " here", w.line, w.at);
+        }
+        bool sounds = false;
+        for (const Module& m : out.modules) sounds = sounds || m.is(Kind::SOURCE);
+        if (!sounds) fail("this synth makes no sound yet. Add a line like: saw", 0, 0);
+        if (!out.find("out")) {
+            Module m(kindOf("out"));
+            m.id = "out";
+            out.modules.push_back(m);
+        }
+    }
+};
+
+inline Patch Patch::read(const std::vector<std::string>& code) { return PatchReader(code).read(); }

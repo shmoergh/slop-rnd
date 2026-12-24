@@ -9,9 +9,11 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | --- | --- |
 | `pattern.hpp` | Patterns: which notes there are in a span of time |
 | `language.hpp` | Reads the [language](../docs/language.md) and makes patterns of it |
+| `patch.hpp` | Reads, writes and changes the `synth` blocks: modules, knobs and wires |
+| `schematic.hpp` | Draws them |
 | `player.hpp` | Sends the notes to SuperDirt, 120 ms ahead of time, from its own thread |
 | `main.cpp` | The screen, the keys and the touchscreen |
-| `test.cpp` | Checks the first three, on a Mac too: `make test` |
+| `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 
 A part is a name at the left edge with the lines indented under it. Bright is the
 part you are in, amber is playing, dim is muted or not started.
@@ -22,6 +24,7 @@ part you are in, amber is playing, dim is muted or not started.
 | Ctrl+T | Mute or unmute it |
 | Ctrl+K | Hush everything |
 | Ctrl+Z | Undo |
+| Ctrl+O | Go to the sound page and back |
 
 | Touch | |
 | --- | --- |
@@ -30,6 +33,25 @@ part you are in, amber is playing, dim is muted or not started.
 | Drag the code up or down | Scroll |
 | Drag a knob sideways | Change that value in the code, live if it is playing |
 | Tap `run`, `mute`, `hush` or `undo` | Same as the key next to it |
+
+The `sound` page shows a synth as a schematic. It opens the one at the cursor or
+the one the part there plays. All changes go into the code right away.
+
+| Touch | |
+| --- | --- |
+| Tap a module | Show its knobs |
+| Tap `+ module` | Add one |
+| Drag an orange module onto another one | It moves the main knob there; again to cut the wire |
+| Drag an orange module onto a knob | It moves that knob |
+| Drag a source onto an effect or `out` | Send it there |
+| Drag an effect onto another | Take its place |
+| Drag a knob sideways | Turn it; an orange `~env` is how much `env` moves the knob before it |
+| Tap the left or right of a list or a whole number | One step |
+| Tap the line above more than 8 knobs | The next ones |
+| Tap a name or `+ new` | Another sound, a new one |
+
+`play` (Ctrl+E) plays one note, `remove` (Ctrl+D) takes the module away. The page
+takes about 5% of one core while music plays, 8% while turning knobs.
 
 At the start a line sweeps down and leaves the code behind, in under a second.
 Any key or touch skips it. Until the sound is ready, a panel in place of the

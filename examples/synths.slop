@@ -1,0 +1,57 @@
+tempo 124
+
+synth hauler
+  saw .8
+  saw .8
+    detune .12
+  lpf 550 follow env .4 follow lfo .1
+    res .3
+  drive .2
+  env
+    decay .3
+  lfo 8
+  out .8
+    decay .3
+    sustain .5
+    release .1
+
+synth beacon
+  fm .8
+    ratio 3
+    depth 2 follow env .3
+  sine .6
+    octave -1
+    into out
+  chorus .5
+  room .5
+  env
+    decay .6
+  out .7
+    decay .8
+    sustain 0
+    release .4
+
+synth cargo
+  sample breaks125
+    begin 0 follow lfo .5
+  noise .3
+    colour .4
+  bpf 900 follow lfo .3
+    res .2
+  crush 6
+  lfo 2
+    shape square
+  out .9
+
+bass
+  notes ~ ~ 0 ~ ~ ~ 0 -2 ~ ~ 0 ~ ~ 3 ~ 0
+  root <a1 a1 f1 g1>
+  sound hauler
+  length .14
+
+bells
+  notes 0 4 2 ~ 7 ~ 4 ~
+  scale a4 minor
+  sound beacon
+
+breaks: cargo*2

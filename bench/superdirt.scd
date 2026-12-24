@@ -13,6 +13,7 @@ var session = "~/patterns/session.slop".standardizePath;
 var words = if(File.exists(session)) { File.readAllString(session) } { "" }
 	.collect { |c| if(c.isAlphaNum or: { c == $_ }) { c } { $  } }.split($ ).asSet;
 var used = folders.select { |path| words.includes(path.basename) or: { path.basename == "arpy" } };
+var here = thisProcess.nowExecutingPath.dirname;
 var stage = { |name| "STAGE % %".format(name, Main.elapsedTime.round(0.01)).postln };
 stage.("classes compiled");
 s.options.numBuffers = 1024 * 256;
@@ -33,6 +34,7 @@ s.doWhenBooted {
 	s.sync;
 	stage.("samples loaded");
 	~dirt.start(57120, 0 ! 12);
+	(here +/+ "synths.scd").load;
 	stage.("ready");
 
 	// Bench controls, sent by bench.py.

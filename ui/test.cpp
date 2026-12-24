@@ -112,7 +112,71 @@ static void testPlayer() {
     close(in);
 }
 
+static std::string joined(const std::vector<std::string>& lines) {
+    std::string s;
+    for (auto& l : lines) s += l + "\n";
+    return s;
+}
+static std::string wrong(const std::string& code) {
+    try { Compiler::compile(split(code)); } catch (const Mistake& m) { return std::to_string(m.line + 1) + "." + std::to_string(m.column + 1) + ": " + m.text; }
+    return "nothing";
+}
+
+static void testPatches() {
+    const std::string code = "synth hauler # the big one\n  saw .8\n  saw .6\n    detune .12\n    into drive\n  # dark\n  lpf 550 follow env .5 follow lfo -.2\n"
+                             "    res .3\n  drive .2 # warm\n  room .3\n  env\n    decay .4\n  lfo 8\n    shape tri\n  out .8\n    release .2\n";
+    Patch p = Patch::read(split(code));
+    same(joined(p.write()), code, "a synth is written as it was read");
+    same(p.goesInto(*p.find("saw")) + " " + p.goesInto(*p.find("saw2")), "lpf drive", "where sources go");
+
+    p.remove("saw");
+    same(p.find("saw")->into, "drive", "the second saw becomes the first");
+    same(p.add("lfo") + p.add("sine") + p.add("room") + p.add("out"), "lfo2sine", "adding");
+    same(std::to_string(p.follow("lfo2", "lpf", 1)) + std::to_string(p.follow("lfo2", "lpf", 1)) + std::to_string(p.follow("saw", "lpf", 0)) +
+         std::to_string(p.follow("env", "room", 0)), "1000", "wires that are possible");
+    p.remove("lfo");
+    same(p.write()[7], "    res .3 follow lfo .3", "a wire stays on its mover");
+    same(p.moveBefore("drive", "lpf") ? p.chain()[0]->id : "", "drive", "changing the order");
+    std::vector<std::string> again = p.write();
+    same(joined(Patch::read(again).write()), joined(again), "a changed synth can be read");
+
+    auto words = [](const std::vector<Atom>& d) { std::string s; for (auto& a : d) s += a.word + (a.word.empty() ? show(a.number) : "") + " "; return s; };
+    std::string before = words(p.description());
+    p.find("lpf")->dials[0].value = 900;
+    same(words(p.description()), before, "turning a knob builds nothing");
+    p.follow("env", "drive", 0);
+    same(words(p.description()) == before ? "same" : "new", "new", "a new wire does");
+
+    Controls c;
+    c["cutoff"] = Atom(16000);
+    c["gain"] = Atom(.9);
+    c["room"] = Atom(.7);
+    p.prepare(c, .5);
+    same(show(c["zz_lpf_lpf"].number) + " " + std::to_string(c.count("cutoff")) + " " + show(c["gain"].number) + " " + show(c["room"].number) + " " +
+         show(c["size"].number) + " " + show(c["held"].number) + " " + show(c["sustain"].number) + " " + c["s"].word,
+         "1 0 0.9 0.7 0.6 0.5 0.73 z_hauler", "what a note carries");
+
+    for (const Kind& k : kinds()) {            // every module can be added, written and read
+        Patch all = Patch::read({"synth a", "  sine .5"});
+        if (k.role != Kind::OUT) all.add(k.word);
+        for (Module& m : all.modules) for (size_t i = 0; i < m.dials.size(); i++) { m.dials[i].written = true; if (k.dials.size() > i && m.kind == &k) m.dials[i].value = k.dials[i].toValue(.37); }
+        std::vector<std::string> lines = all.write();
+        same(joined(Patch::read(lines).write()), joined(lines), k.word);
+    }
+
+    same(wrong("synth"), "1.1: a synth needs a name, like: synth hauler", "no name");
+    same(wrong("synth a\n  swa .5").substr(0, 36), "2.3: I don't know the module swa. Th", "module");
+    same(wrong("synth a\n  saw\n    res .5"), "3.5: saw has no res. It has: octave, tune, detune, into", "dial");
+    same(wrong("synth a\n  saw 3"), "2.7: level goes from 0 to 1", "range");
+    same(wrong("synth a\n  saw\n  lpf 900 follow env .5"), "3.18: there is no mover called env here. Add a line like: env", "no mover");
+    same(wrong("synth a\n  saw\n    into lpf"), "3.10: there is no effect called lpf here", "no effect");
+    same(wrong("synth a\n  lpf 900"), "1.1: this synth makes no sound yet. Add a line like: saw", "no source");
+    same(wrong("synth a\n  saw\n  lpf 900 follow"), "3.11: follow needs a mover, like: follow env .5", "follow alone");
+    same(wrong("synth a\n  saw\n"), "nothing", "a small synth is fine");
+}
+
 int main() {
+    testPatches();
     testPlayer();
     // Rhythms
     rhythm("bd", "0-1:bd");

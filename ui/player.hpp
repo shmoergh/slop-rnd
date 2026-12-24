@@ -18,6 +18,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+// A note of a synth of our own, for the pictures of its modules.
+struct Hit { std::string synth; double start, length, cycle, speed; };
+
 // A note that is about to play, and where it is in the code.
 struct Light {
     std::string part;
@@ -68,6 +71,46 @@ public:
         parts.clear();
     }
 
+    // Makes a synth known. The sound engine only builds it when it is new to it.
+    void synth(std::shared_ptr<const Patch> patch) {
+        std::string types = ",", values;
+        std::vector<Atom> description = patch->description();
+        for (const Atom& a : description) {
+            if (a.word.empty()) { types += "f"; word(values, bits(a.number)); }
+            else { types += "s"; text(values, a.word); }
+        }
+        std::string message;
+        text(message, "/slop2/synth");
+        text(message, types);
+        message += values;
+        std::lock_guard<std::mutex> hold(lock);
+        std::string& known = built[patch->name];
+        if (known != message) sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+        known = message;
+        patches[patch->name] = std::move(patch);
+    }
+
+    // Plays one note of something right now.
+    void strike(const std::string& sound, double key, double length) {
+        std::lock_guard<std::mutex> hold(lock);
+        Event e;
+        e.controls["s"] = Atom(sound);
+        e.controls["note"] = Atom(key - 60);
+        double at = now() + 0.03;
+        double bar = playing() ? originBar.value() + (at - origin) * speed : 0;
+        e.span = {Frac::of(bar), Frac::of(bar) + 1};
+        send(e, at, length, speed, int(ORBITS) - 1, patches, struck);
+        ssize_t ignored = write(news[1], "x", 1);
+        (void)ignored;
+    }
+
+    std::vector<Hit> hits() {
+        std::lock_guard<std::mutex> hold(lock);
+        std::vector<Hit> all;
+        all.swap(struck);
+        return all;
+    }
+
     // Beats per minute, four beats to a bar.
     void tempo(double bpm) {
         std::lock_guard<std::mutex> hold(lock);
@@ -116,6 +159,10 @@ private:
     std::condition_variable wake;
     std::map<std::string, Part> parts;
     std::vector<Light> fresh;
+    using Patches = std::map<std::string, std::shared_ptr<const Patch>>;
+    Patches patches;
+    std::map<std::string, std::string> built;            // what the sound engine was told to build
+    std::vector<Hit> struck;
     std::map<std::string, std::string> trouble;
     double origin = 0, speed = 0.5, latest = -1e9;       // speed in bars per second
     Frac originBar, asked;                     // asked: how far notes have been sent
@@ -157,6 +204,8 @@ private:
                 Span span{asked, until};
                 asked = until;
                 std::map<std::string, Part> current = parts;
+                Patches known = patches;
+                std::vector<Hit> hit;
                 double start = origin, rate = speed;
                 Frac startBar = originBar;
                 hold.unlock();                 // the screen never waits for this
@@ -172,7 +221,7 @@ private:
                             if (!e.starts()) continue;
                             double at = start + (e.span.begin - startBar).value() / rate;
                             double length = (e.span.end - e.span.begin).value() / rate;
-                            send(e, at, length, rate, p.second.orbit);
+                            send(e, at, length, rate, p.second.orbit, known, hit);
                             late = std::max(late, now() - at);
                             for (const Place& place : e.places)
                                 lit.push_back({p.first, p.second.run, place.line, place.from, place.to, at, at + std::clamp(length, 0.03, 60.0)});
@@ -183,6 +232,7 @@ private:
                 latest = std::max(latest, late);
                 for (auto& b : bad) { trouble[b.first] = b.second; parts.erase(b.first); }
                 for (auto it = parts.begin(); it != parts.end();) it = Frac(it->second.last == INT64_MAX ? INT32_MAX : it->second.last) <= span.end ? parts.erase(it) : std::next(it);
+                if (struck.size() < 1000) struck.insert(struck.end(), hit.begin(), hit.end());
                 if (fresh.size() < 4000) fresh.insert(fresh.end(), lit.begin(), lit.end());
                 if (!lit.empty() || !bad.empty()) { ssize_t ignored = write(news[1], "x", 1); (void)ignored; }
             }
@@ -195,22 +245,33 @@ private:
     static void text(std::string& m, const std::string& s) { m += s; m.append(4 - s.size() % 4, '\0'); }
     static void word(std::string& m, uint32_t v) { v = htonl(v); m.append(reinterpret_cast<char*>(&v), 4); }
 
-    void send(const Event& e, double at, double length, double rate, int orbit) const {
+    static uint32_t bits(double v) {
+        float f = float(v);
+        uint32_t raw;
+        memcpy(&raw, &f, 4);
+        return raw;
+    }
+
+    void send(const Event& e, double at, double length, double rate, int orbit, const Patches& known, std::vector<Hit>& hit) const {
+        Controls controls = e.controls;
+        auto sound = controls.find("s");
+        auto patch = sound == controls.end() ? known.end() : known.find(sound->second.word);
+        if (patch != known.end()) {
+            patch->second->prepare(controls, length);
+            hit.push_back({patch->first, at, controls["held"].number, e.span.begin.value(), rate});
+        }
         std::string types = ",", values;
         auto number = [](std::string& types, std::string& values, const std::string& name, double v) {
-            float f = float(v);
-            uint32_t raw;
-            memcpy(&raw, &f, 4);
             types += "sf";
             text(values, name);
-            word(values, raw);
+            word(values, bits(v));
         };
         number(types, values, "cps", rate);
         number(types, values, "cycle", e.span.begin.value());
         number(types, values, "delta", length);
-        if (!e.controls.count("orbit")) { types += "si"; text(values, "orbit"); word(values, uint32_t(orbit)); }
+        if (!controls.count("orbit")) { types += "si"; text(values, "orbit"); word(values, uint32_t(orbit)); }
         static const std::set<std::string> ours = {"note", "chord", "root", "mode", "add", "octave", "transpose"};
-        for (auto& c : e.controls) {
+        for (auto& c : controls) {
             if (ours.count(c.first)) continue;
             if (c.second.numeric && c.first != "s") number(types, values, c.first, c.second.number);
             else { types += "ss"; text(values, c.first); text(values, c.second.word); }
@@ -223,7 +284,7 @@ private:
         if (rest >= 1) { rest -= 1; seconds += 1; }
 
         std::vector<double> keys;
-        if (!pitches(e.controls, keys)) keys = {NAN};
+        if (!pitches(controls, keys)) keys = {NAN};
         for (double key : keys) {
             std::string itsTypes = types, itsValues = values, message, bundle("#bundle\0", 8);
             if (!std::isnan(key)) number(itsTypes, itsValues, "note", key - 60);
