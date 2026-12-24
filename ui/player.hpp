@@ -92,9 +92,10 @@ public:
     }
 
     // Plays one note of something right now.
-    void strike(const std::string& sound, double key, double length) {
+    void strike(const std::string& sound, double key, double length, const Controls& more = {}) {
         std::lock_guard<std::mutex> hold(lock);
         Event e;
+        e.controls = more;
         e.controls["s"] = Atom(sound);
         e.controls["note"] = Atom(key - 60);
         double at = std::max(now() + 0.03, builtAt + 0.15);      // building takes a moment
@@ -257,7 +258,7 @@ private:
     void send(const Event& e, double at, double length, double rate, int orbit, const Patches& known, std::vector<Hit>& hit) const {
         Controls controls = e.controls;
         auto sound = controls.find("s");
-        auto patch = sound == controls.end() ? known.end() : known.find(sound->second.word);
+        auto patch = sound == controls.end() || controls.count("raw") ? known.end() : known.find(sound->second.word);
         if (patch != known.end()) {
             std::vector<double> keys;
             double lowest = pitches(controls, keys) && !keys.empty() ? *std::min_element(keys.begin(), keys.end()) - 60 : 0;
@@ -274,7 +275,7 @@ private:
         number(types, values, "cycle", e.span.begin.value());
         number(types, values, "delta", length);
         if (!controls.count("orbit")) { types += "si"; text(values, "orbit"); word(values, uint32_t(orbit)); }
-        static const std::set<std::string> ours = {"note", "chord", "root", "mode", "add", "octave", "transpose"};
+        static const std::set<std::string> ours = {"note", "chord", "root", "mode", "add", "octave", "transpose", "raw"};
         for (auto& c : controls) {
             if (ours.count(c.first)) continue;
             if (c.second.numeric && c.first != "s") number(types, values, c.first, c.second.number);

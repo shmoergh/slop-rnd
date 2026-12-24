@@ -116,7 +116,7 @@ inline const std::vector<Kind>& kinds() {
         {"fm", Kind::SOURCE, false, {level, {"ratio", .5, 12, 2, D::LINEAR, "", {}}, {"depth", 0, 10, 2, D::LINEAR, "", {}}, octave, tune}},
         {"noise", Kind::SOURCE, false, {level, {"colour", 0, 1, 1, D::LINEAR, "", {}}}},
         {"sample", Kind::SOURCE, false, {{"sample", 0, 1, 0, D::CHOICE, "", {}}, {"n", 0, 63, 0, D::WHOLE, "", {}}, level,
-                                         {"begin", 0, 1, 0, D::LINEAR, "begin", {}}, octave, tune}},
+                                         {"begin", 0, 1, 0, D::LINEAR, "begin", {}}, {"end", 0, 1, 1, D::LINEAR, "end", {}}, octave, tune}},
         {"lpf", Kind::EFFECT, false, {{"lpf", 30, 16000, 1200, D::LOG, "cutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "resonance", {}},
                                        {"slope", 0, 1, 0, D::CHOICE, "", {"steep", "soft"}}}},
         {"hpf", Kind::EFFECT, false, {{"hpf", 20, 8000, 200, D::LOG, "hcutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "hresonance", {}}}},
@@ -361,6 +361,12 @@ public:
                 const Dial& d = m.kind->dials[i];
                 if (d.curve == Dial::CHOICE || d.word == "n") continue;
                 double v = m.dials[i].value;
+                if (m.kind->word == "sample" && (d.word == "begin" || d.word == "end")) {
+                    c[argument(m, i)] = Atom(piece(m, c, d.word == "end"));
+                    for (const Follow& f : m.dials[i].follows) c[argument(m, i, f.mover)] = Atom(f.amount);
+                    if (c.count(d.word)) used.insert(d.word);
+                    continue;
+                }
                 auto own = d.control.empty() ? c.end() : c.find(d.control);
                 if (m.is(Kind::OUT) && ownDecay && d.word == "decay") own = c.end();
                 if (own != c.end() && own->second.numeric) {
@@ -383,6 +389,15 @@ public:
 
 private:
     // A sound made of samples only plays them to their end, like samples do.
+    // A part's own begin and end, as slice makes them, are inside the piece that
+    // the knobs of the sample leave.
+    static double piece(const Module& m, const Controls& c, bool end) {
+        const double from = m.dials[3].value, to = m.dials[4].value;
+        auto it = c.find(end ? "end" : "begin");
+        const double at = it != c.end() && it->second.numeric ? it->second.number : end;
+        return std::clamp(from + at * (to - from), 0.0, 1.0);
+    }
+
     double sampleLength(const Controls& c, double key) const {
         auto given = [&](const char* name, double usual) {
             auto it = c.find(name);
@@ -393,8 +408,8 @@ private:
             if (!m.is(Kind::SOURCE)) continue;
             auto known = seconds.find(m.id);
             if (m.kind->word != "sample" || known == seconds.end()) return 0;
-            double rate = std::pow(2, (key + 12 * m.dials[4].value + m.dials[5].value) / 12) * std::fabs(given("speed", 1));
-            double part = std::fabs(given("end", 1) - given("begin", m.dials[3].value));
+            double rate = std::pow(2, (key + 12 * m.dials[5].value + m.dials[6].value) / 12) * std::fabs(given("speed", 1));
+            double part = std::fabs(piece(m, c, true) - piece(m, c, false));
             longest = std::max(longest, known->second * part / std::max(rate, .01));
         }
         return std::min(longest, 60.0);

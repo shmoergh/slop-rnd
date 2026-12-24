@@ -69,7 +69,11 @@ var sources = (
 		if(buffer.isNil) { Silent.ar } {
 			var from = get.(\begin) * BufFrames.ir(buffer);
 			var rate = BufRateScale.ir(buffer) * pitch.(get, m, x) / 60.midicps;
-			PlayBuf.ar(buffer.numChannels ? 1, buffer, rate, 1, from)
+			var to = get.(\end), speed = rate * SampleRate.ir, passed = Sweep.ar(0, speed);
+			// Short fades where it is cut.
+			var fades = (((to * BufFrames.ir(buffer)) - from - passed) / (speed * 0.002)).max((to > 0.9999) * 2).clip(0, 1)
+				* (passed / (speed * 0.001)).max((from < 1) * 2).clip(0, 1);
+			PlayBuf.ar(buffer.numChannels ? 1, buffer, rate, 1, from) * fades
 		}
 	}
 );

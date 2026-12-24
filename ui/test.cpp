@@ -3,6 +3,7 @@
 // Expected events are written as "start-end what", with times in bars.
 
 #include "player.hpp"
+#include "sample.hpp"
 
 #include <cstdio>
 #include <sstream>
@@ -172,6 +173,31 @@ static void testPatches() {
     hit = {{"sustain", Atom(.2)}};
     drum.prepare(hit, .1);
     same(show(hit["held"].number), "0.2", "unless there is a length");
+
+    drum = Patch::read({"synth a", "  sample 909", "    begin .5"});
+    drum.seconds["sample"] = 2;
+    hit = {{"begin", Atom(.25)}, {"end", Atom(.5)}};
+    drum.prepare(hit, .1);
+    same(show(hit["zz_sample_begin"].number) + " " + show(hit["zz_sample_end"].number) + " " + show(hit["held"].number), "0.625 0.75 0.25", "slices of a piece");
+
+    {                                          // a click, then a low tone in the second half
+        std::string path = "/tmp/slop2-test.wav", head = "RIFF____WAVEfmt ";
+        auto number = [&](uint32_t v, int bytes) { for (int i = 0; i < bytes; i++) head += char(v >> 8 * i); };
+        number(16, 4); number(1, 2); number(2, 2); number(44100, 4); number(176400, 4); number(4, 2); number(16, 2);
+        head += "data";
+        number(176400, 4);
+        std::ofstream file(path, std::ios::binary);
+        file << head;
+        for (int i = 0; i < 44100; i++) {
+            int16_t v = i < 20 ? 30000 : i > 22050 ? int16_t(20000 * std::sin(i * 2 * M_PI * 110 / 44100)) : 0;
+            for (int c = 0; c < 2; c++) file.write(reinterpret_cast<char*>(&v), 2);
+        }
+        file.close();
+        Landscape l = Landscape::of(readWave(path, true));
+        same(show(l.seconds) + (l.peaks[0] > .9 ? " click" : "") + (l.peaks[100] < .01 ? " silence" : "") + (l.peaks[300] > .5 ? " tone" : "") +
+             (l.at(300, 2) > .8 || l.at(300, 3) > .8 ? " low" : "") + (l.at(300, 19) < .3 ? " only" : ""), "1 click silence tone low only", "a landscape");
+        remove(path.c_str());
+    }
 
     same(wrong("synth"), "1.1: a synth needs a name, like: synth hauler", "no name");
     same(wrong("synth a\n  swa .5").substr(0, 36), "2.3: I don't know the module swa. Th", "module");

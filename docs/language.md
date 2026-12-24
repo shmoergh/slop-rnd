@@ -108,6 +108,8 @@ then `room` and `delay`, then `out`.
   `size`, `delay`, `delaytime`, `delayfeedback`, `attack`, `decay` and `release`.
 - `slope soft` under `lpf` makes it the gentler filter that parts use.
 - A sound made of samples only plays them to their end, unless there is a `length`.
+- `begin` and `end` under `sample` keep only a piece of it, from 0 to 1. `slice` in a
+  part then cuts that piece.
 - A sound of your own wins over a folder of samples with the same name.
 
 ## Settings

@@ -7,8 +7,9 @@ into its own UI.
 
 **Status:** phase 2, the UI. It plays patterns written in its own language on a
 2 GB Pi 5. Its sounds can be built from
-modules and wires on the screen. Next is a view for samples, the Scanner in
-`ui/proposals.html`.
+modules and wires on the screen. Samples have
+a view of their own, the Scanner: see them as a landscape, try them, cut them and
+play the pieces in steps.
 
 - [Architecture](docs/architecture.md): design, parts list, targets, risks and roadmap
 - [Language](docs/language.md): how to write music on it

@@ -10,7 +10,7 @@
 //        ui --console     on the Pi's own console, see bench/07-ui.sh
 
 #include "player.hpp"
-#include "schematic.hpp"
+#include "scanner.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -344,40 +344,14 @@ static bool soundExists(string name) {
     return SYNTHS.count(name) || !exists(folder.c_str()) || exists((folder + name).c_str());
 }
 
-// How long a sample is, going by the size of its file, or 0.
+// How long a sample is, or 0.
 static double sampleSeconds(const string& name, int n) {
     static std::map<string, double> known;
-    const string id = name + ":" + std::to_string(n);
-    auto it = known.find(id);
-    if (it != known.end()) return it->second;
-    const string folder = string(getenv("HOME")) + "/.local/share/SuperCollider/downloaded-quarks/Dirt-Samples/" + name + "/";
-    std::vector<string> files;
-    DIR* dir = opendir(folder.c_str());
-    while (dirent* e = dir ? readdir(dir) : nullptr) {
-        string file = e->d_name, end = file.size() > 4 ? file.substr(file.size() - 4) : "";
-        for (char& c : end) c = char(tolower(c));
-        if (end == ".wav") files.push_back(file);
-    }
-    if (dir) closedir(dir);
-    if (files.empty()) return known[id] = 0;
-    std::sort(files.begin(), files.end());                  // as SuperDirt numbers them
-    std::ifstream in(folder + files[size_t(n) % files.size()], std::ios::binary);
-    char head[12];
-    double seconds = 0, rate = 0;
-    in.read(head, 12);
-    for (char chunk[8]; in.read(chunk, 8);) {
-        uint32_t size, bytes;
-        memcpy(&size, chunk + 4, 4);
-        if (memcmp(chunk, "fmt ", 4) == 0) {
-            char format[16];
-            in.read(format, 16);
-            memcpy(&bytes, format + 8, 4);
-            rate = bytes;
-            in.seekg(std::streamoff(size) - 16 + size % 2, std::ios::cur);
-        } else if (memcmp(chunk, "data", 4) == 0) { seconds = rate > 0 ? size / rate : 0; break; }
-        else in.seekg(std::streamoff(size) + size % 2, std::ios::cur);
-    }
-    return known[id] = seconds;
+    const auto& files = sampleFiles(name);
+    if (files.empty()) return 0;
+    const string path = sampleFolder() + name + "/" + files[size_t(n) % files.size()];
+    auto it = known.find(path);
+    return it != known.end() ? it->second : known[path] = readWave(path, false).seconds;
 }
 
 static std::shared_ptr<const Patch> measured(Patch p) {
@@ -905,6 +879,7 @@ private:
             case 20: if (page == CODE_PAGE) press(1); return 1;           // Ctrl+T
             case 4: if (page == SOUND_PAGE) press(1); return 1;           // Ctrl+D
             case 15: turnPage(page == CODE_PAGE); return 1;               // Ctrl+O
+            case 14: turnPage(page == SOUND_PAGE && scanning ? 0 : 2); return 1;   // Ctrl+N
             case 11: press(2); return 1;                                  // Ctrl+K
             case 26: press(3); return 1;                                  // Ctrl+Z
         }
@@ -967,15 +942,19 @@ private:
         int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
         if (finger.down && finger.fresh) {
             skipAnimation();
-            bool tab = row < BOARD && column >= 8 && column < 24;
+            bool tab = row < BOARD && column >= 8 && column < 31;
             if (tab || (page == SOUND_PAGE && row >= buttonTop())) {
                 finger.fresh = finger.ours = false;
-                if (tab) turnPage(column >= 15);
+                if (tab) turnPage(column < 15 ? 0 : column < 23 ? 1 : 2);
                 else press(std::clamp((column - LEFT) / 14, 0, 3));
                 return;
             }
         }
-        if (page == SOUND_PAGE) { soundFinger(row, column); return; }
+        if (page == SOUND_PAGE) {
+            if (scanning) scanFinger(row, column);
+            else soundFinger(row, column);
+            return;
+        }
         if (finger.down && finger.fresh) {
             finger.fresh = finger.moved = false;
             finger.ours = true;
@@ -1021,8 +1000,12 @@ private:
         pressed = button;
         pressedUntil = now() + 0.15;
         if (page == SOUND_PAGE && button != 2) {
-            if (button == 0) strike();
-            else if (button == 1) removeModule();
+            if (button == 0) { if (scanning) tryOut(pieceFrom(), pieceTo()); else strike(); }
+            else if (button == 1 && scanning) {
+                Block b;
+                if (findPart(playingPart(), b)) toggle(b.first);
+                else say(U"no part plays this yet");
+            } else if (button == 1) removeModule();
             else {
                 const string name = patch.name;
                 const Draft was = draft.part.empty() ? origin : draft;
@@ -1032,8 +1015,14 @@ private:
                 std::vector<string> left = synthNames();
                 Block b;
                 if (open || !findSynth(name, b)) {            // back to what the part played before
-                    if (!was.part.empty() && showDraft(was)) {
-                        if (!open && playing.count(was.part) && findPart(was.part, b)) evaluate(blockText(b));
+                    Draft back = was;                         // it may have had another sample
+                    if (findPart(was.part, b)) {
+                        const std::vector<Draft> all = draftsOf(b);
+                        if (!all.empty() && std::none_of(all.begin(), all.end(), [&](const Draft& d) { return d.sound == was.sound && d.n == was.n; })) back = all[0];
+                        if (all.empty()) back = {};
+                    } else back = {};
+                    if (!back.part.empty() && showDraft(back)) {
+                        if (playing.count(was.part) && findPart(was.part, b)) evaluate(blockText(b));
                     } else {
                         patch = Patch{};
                         draft = {};
@@ -1050,9 +1039,13 @@ private:
         else undo();
     }
 
-    void turnPage(bool sound) {
-        if (sound && page == CODE_PAGE) wantSound = true;     // see draw()
-        else if (!sound) { wantSound = false; closeSound(); }
+    // 0: the code, 1: the sound, 2: the scanner
+    void turnPage(int to) {
+        scanning = to == 2;
+        picking = 0;
+        if (to && page == CODE_PAGE) wantSound = true;        // see draw()
+        else if (to == 2) lookAtModule();
+        else if (!to) { wantSound = false; closeSound(); }
     }
 
     void tap(int row, int column) {
@@ -1195,6 +1188,7 @@ private:
             return false;
         }
         if (!patch.find(selected)) { selected = patch.modules[0].id; knobPage = 0; }
+        if (scanning) lookAtModule();
         return true;
     }
 
@@ -1375,6 +1369,7 @@ private:
         hits.clear();
         selected = patch.modules[0].id;
         knobPage = 0;
+        if (scanning) lookAtModule();
         return true;
     }
 
@@ -1452,6 +1447,7 @@ private:
         patch = Patch{};
         draft = {};
         for (const Draft& d : drafts()) if (showDraft(d)) break;
+        if (scanning) lookAtModule();
     }
 
     void closeSound() {
@@ -1733,7 +1729,8 @@ private:
             if (id == "+") {
                 if (patch.modules.size() >= Patch::MOST) say(U"a sound has at most 16 modules");
                 else picking = 1;
-            } else if (!id.empty()) { selected = id; knobPage = 0; }
+            } else if (id == selected && patch.find(id)->kind->word == "sample") turnPage(2);
+            else if (!id.empty()) { selected = id; knobPage = 0; }
         } else if (row >= nameRow() && row < knobTop()) {
             for (const Name& n : names())
                 if ((row >= nameRow() + 2) == (n.row > 0) && column >= n.from - 1 && column <= n.from + int(n.text.size())) {
@@ -1844,6 +1841,11 @@ private:
         }
         screen.cover(board, BOARD);
 
+        drawNames();
+        drawSlots(l);
+    }
+
+    void drawNames() {
         if (now() < hintUntil) screen.text(LEFT, nameRow(), hint.substr(0, size_t(screen.cols - 2 * LEFT)), BRIGHT);
         else for (const Name& n : names()) {
             const bool part = !n.draft.part.empty();
@@ -1851,7 +1853,6 @@ private:
                                    : draft.part.empty() && !n.synth.empty() && n.synth == patch.name;
             screen.text(n.from, nameRow() + n.row, n.text, here ? BRIGHT : n.synth.empty() && !part ? AMBER : DIM, here);
         }
-        drawSlots(l);
     }
 
     void drawChoices() {
@@ -1922,6 +1923,462 @@ private:
         }
     }
 
+    // ---- the scanner: a sample as a landscape
+
+    bool scanning = false;                    // it is open, on the sound page
+    struct Pick { string name; int n = 0; } look;     // the sample to see, not always the one in use
+    std::map<string, Landscape> landscapes;
+    int pieces = 8, picked = -1;
+    struct Heard { double start = -1e9, from = 0, to = 1; } heard;     // the last try
+    double heardAt = 0;
+    Scanner::Zone dragEnd = Scanner::NOTHING;
+    int dragList = -1;                        // 0: the folders, 1: the numbers
+    Pick dragLook;
+
+    // The sample module that it is about.
+    const Module* sampleModule() const {
+        const Module* m = patch.find(selected);
+        if (m && m->kind->word == "sample") return m;
+        for (const Module& other : patch.modules) if (other.kind->word == "sample") return &other;
+        return nullptr;
+    }
+
+    static int countOf(const string& name) { return int(sampleFiles(name).size()); }
+
+    bool inUse() const {
+        const Module* m = sampleModule();
+        const int count = std::max(countOf(look.name), 1);
+        return m && m->dials[0].choice == look.name && int(m->dials[1].value) % count == look.n;
+    }
+
+    void lookAtModule() {
+        const Module* m = sampleModule();
+        if (m && countOf(m->dials[0].choice)) look = {m->dials[0].choice, int(m->dials[1].value) % countOf(m->dials[0].choice)};
+        else if (look.name.empty() && !sampleNames().empty()) look = {countOf("breaks125") ? "breaks125" : sampleNames()[0], 0};
+        picked = -1;
+        Block b;
+        const string part = playingPart();
+        if (findPart(part, b)) if (int n = readSteps(b).pieces) pieces = n;
+    }
+
+    const Landscape& landscape() {
+        const string id = look.name + ":" + std::to_string(look.n);
+        auto it = landscapes.find(id);
+        if (it != landscapes.end()) return it->second;
+        if (landscapes.size() > 60) landscapes.clear();
+        const auto& files = sampleFiles(look.name);
+        return landscapes[id] = files.empty() ? Landscape{} : Landscape::of(readWave(sampleFolder() + look.name + "/" + files[size_t(look.n)], true));
+    }
+
+    double pieceFrom() const { return inUse() ? sampleModule()->dials[3].value : 0; }
+    double pieceTo() const { return inUse() ? std::max(sampleModule()->dials[4].value, pieceFrom() + .001) : 1; }
+
+    // Plays the sample as it is in the file, or a piece of it.
+    void tryOut(double from, double to) {
+        if (!started) { say(U"the sound is still starting"); return; }
+        if (look.name.empty()) return;
+        Controls c;
+        c["n"] = Atom(double(look.n));
+        c["begin"] = Atom(from);
+        c["end"] = Atom(to);
+        c["cut"] = Atom(1.0);                  // the next one stops this one
+        c["raw"] = Atom(1.0);                  // even if a synth has the same name
+        player.strike(look.name, 60, 0.4, c);
+        heard = {now() + 0.03, from, to};
+        heardAt = now();
+    }
+    void tryPiece(int k) {
+        const double from = pieceFrom(), size = (pieceTo() - from) / pieces;
+        tryOut(from + k * size, from + (k + 1) * size);
+    }
+
+    // The part that plays this sound: the one at the cursor, or the first.
+    string playingPart() const {
+        if (!draft.part.empty()) return draft.part;
+        string first;
+        Block b{0, -1}, here;
+        const bool in = blockAt(line, here);
+        for (int i = 0; i < int(lines.size()); i = std::max(b.last, i) + 1) {
+            if (blank(lines[i]) || lines[i][0] == U' ' || !blockAt(i, b) || b.first != i || partOf(lines[i]).empty() || patch.name.empty()) continue;
+            for (const SoundText& s : soundTexts(b))
+                for (const Word& w : soundWords(plain(lines[s.line]), s.from, s.to))
+                    if (w.sound == patch.name) {
+                        if (in && here.first == b.first) return partOf(lines[i]);
+                        if (first.empty()) first = partOf(lines[i]);
+                    }
+        }
+        return first;
+    }
+
+    // ---- steps, which are a line like "slice 8 0 3 ~ 2" in the part
+
+    struct Steps {
+        int line = -1, pieces = 0;
+        std::vector<int> all = std::vector<int>(16, -1);
+        std::vector<std::pair<int, int>> words;                // from and to of each in the line
+        bool byHand = false;                                   // more than steps can show
+    };
+
+    Steps readSteps(const Block& b) const {
+        Steps s;
+        const size_t indent = indentOf(b);
+        for (int i = b.first + 1; i <= b.last; i++) {
+            const string l = plain(lines[i]).substr(0, Compiler::comment(plain(lines[i])));
+            if (l.find_first_not_of(' ') != indent || l.compare(indent, 6, "slice ") != 0) continue;
+            if (s.line >= 0) { s.byHand = true; break; }
+            s.line = i;
+            std::vector<int> found;
+            for (size_t at = indent + 5; (at = l.find_first_not_of(' ', at)) != string::npos;) {
+                const size_t end = std::min(l.find(' ', at), l.size());
+                const string w = l.substr(at, end - at);
+                const bool number = w.find_first_not_of("0123456789") == string::npos && w.size() < 4;
+                if (!s.pieces) s.pieces = number ? std::max(1, atoi(w.c_str())) : 1;
+                else {
+                    if (!number && w != "~" && w != "-") s.byHand = true;
+                    found.push_back(number ? atoi(w.c_str()) % s.pieces : -1);
+                    s.words.push_back({int(at), int(end)});
+                }
+                at = end;
+            }
+            const size_t n = found.size();
+            if (n != 1 && n != 2 && n != 4 && n != 8 && n != 16) s.byHand = true;
+            else for (size_t k = 0; k < n; k++) s.all[k * 16 / n] = found[k];
+        }
+        return s;
+    }
+
+    static Text writeSteps(int pieces, std::vector<int> all) {
+        while (all.size() > 1) {                               // as short as it can be
+            bool half = true;
+            for (size_t i = 1; i < all.size(); i += 2) half = half && all[i] < 0;
+            if (!half) break;
+            for (size_t i = 0; i < all.size() / 2; i++) all[i] = all[i * 2];
+            all.resize(all.size() / 2);
+        }
+        string s = "slice " + std::to_string(pieces);
+        for (int k : all) s += k < 0 ? " ~" : " " + std::to_string(k);
+        return decode(s);
+    }
+
+    void runPart(const string& part) {
+        Block b;
+        if (started && playing.count(part) && findPart(part, b)) evaluate(blockText(b));
+    }
+
+    // Adds a part at the end and returns its name.
+    string newPart(const string& wanted, const string& sound) {
+        string name;
+        for (char c : wanted) if (isalnum(static_cast<unsigned char>(c)) || c == '_') name += c;
+        if (name.empty() || !isalpha(static_cast<unsigned char>(name[0]))) name = "s" + name;
+        const string base = name;
+        Block b;
+        for (int i = 2; findPart(name, b) || name == "tempo" || name == "synth"; i++) name = base + std::to_string(i);
+        while (lines.size() > 1 && blank(lines.back())) lines.pop_back();
+        line = std::min(line, int(lines.size()) - 1);
+        col = std::clamp(col, 0, int(lines[line].size()));
+        lines.push_back(U"");
+        lines.push_back(decode(name + ": " + sound));
+        changed = now();
+        return name;
+    }
+
+    void setStep(int i) {
+        string part = playingPart();
+        Block b;
+        if (!inUse()) { say(U"tap use it first"); return; }
+        if (!findPart(part, b)) {
+            remember('x');
+            part = newPart(patch.name, patch.name);
+            say(U"added the part " + decode(part) + U". start plays it");
+            findPart(part, b);
+        } else remember('x');
+        Steps s = readSteps(b);
+        if (s.line < 0) {
+            static const std::set<string> OWN = {"notes", "note", "chords", "chord", "rhythm", "euclid", "n"};
+            for (int k = b.first + 1; k <= b.last; k++) {
+                std::istringstream in(plain(lines[k]));
+                string word;
+                in >> word;
+                if (OWN.count(word)) { say(decode(part) + U" has its rhythm from " + decode(word)); history.pop_back(); return; }
+            }
+            const std::vector<SoundText> at = soundTexts(b);
+            if (at.empty()) return;
+            // The steps make the rhythm now, so the sound itself is always there.
+            const string sound = draft.part.empty() ? patch.name : draft.sound + (draft.n.empty() ? "" : ":" + draft.n);
+            const string l = plain(lines[at[0].line]).substr(at[0].from, at[0].to - at[0].from);
+            const size_t from = l.find_first_not_of(' '), to = l.find_last_not_of(' ');
+            if (from == string::npos || l.substr(from, to - from + 1) != sound) {
+                const bool more = at[0].to < lines[at[0].line].size();
+                lines[at[0].line].replace(at[0].from, at[0].to - at[0].from, (at[0].from && lines[at[0].line][at[0].from - 1] == U' ' ? U"" : U" ") + decode(sound) + (more ? U" " : U""));
+                say(U"the steps make the rhythm of " + decode(part) + U" now");
+            }
+            const size_t indent = indentOf(b);
+            lines.insert(lines.begin() + at[0].line + 1, Text(indent, U' '));
+            if (line > at[0].line) line++;
+            s.line = at[0].line + 1;
+        }
+        int& step = s.all[size_t(i)];
+        const int wanted = std::max(picked, 0) % pieces;
+        step = step == wanted ? -1 : wanted;
+        if (std::all_of(s.all.begin(), s.all.end(), [](int k) { return k < 0; })) {
+            lines.erase(lines.begin() + s.line);
+            if (line >= s.line && line > 0) line--;
+        } else {
+            const string old = plain(lines[s.line]);
+            const Text comment = lines[s.line].substr(Compiler::comment(old));
+            const size_t indent = std::min(old.find_first_not_of(' '), old.size());
+            lines[s.line] = Text(indent, U' ') + writeSteps(pieces, s.all) + (comment.empty() ? U"" : U" " + comment);
+        }
+        col = std::clamp(col, 0, int(lines[line].size()));
+        changed = now();
+        if (playing.count(part)) runPart(part);
+        else if (step >= 0 || wanted >= 0) tryPiece(wanted);
+    }
+
+    // Other pieces, with the steps where they were as well as that goes.
+    void cutInto(int n) {
+        Block b;
+        const string part = playingPart();
+        if (findPart(part, b)) {
+            Steps s = readSteps(b);
+            if (s.line >= 0 && s.byHand) { say(U"these slices were written by hand"); return; }
+            if (s.line >= 0 && s.pieces != n) {
+                remember('x');
+                for (int& k : s.all) if (k >= 0) k = std::min(k * n / s.pieces, n - 1);
+                const string old = plain(lines[s.line]);
+                const Text comment = lines[s.line].substr(Compiler::comment(old));
+                lines[s.line] = Text(old.find_first_not_of(' '), U' ') + writeSteps(n, s.all) + (comment.empty() ? U"" : U" " + comment);
+                col = std::clamp(col, 0, int(lines[line].size()));
+                changed = now();
+                runPart(part);
+            }
+        }
+        if (picked >= 0) picked = std::min(picked * n / pieces, n - 1);
+        pieces = n;
+    }
+
+    // Puts the sample on the screen into the sound.
+    void useLook() {
+        Block own;
+        const string word = look.name + (look.n ? ":" + std::to_string(look.n) : "");
+        remember('x');
+        if (patch.name.empty()) {
+            showDraft({newPart(look.name, word), look.name, look.n ? std::to_string(look.n) : ""});
+            return;
+        }
+        if (!draft.part.empty() && !findSynth(look.name, own) && sampleModule()) {     // only another name in the part
+            Block b;
+            if (!findPart(draft.part, b)) return;
+            for (const SoundText& s : soundTexts(b)) {
+                const std::vector<Word> words = soundWords(plain(lines[s.line]), s.from, s.to);
+                for (size_t i = words.size(); i-- > 0;)
+                    if (words[i].sound == draft.sound && words[i].n == draft.n) lines[s.line].replace(words[i].from, words[i].to - words[i].from, decode(word));
+            }
+            col = std::clamp(col, 0, int(lines[line].size()));
+            const string part = draft.part;
+            showDraft({part, look.name, look.n ? std::to_string(look.n) : ""});
+            runPart(part);
+            return;
+        }
+        if (!sampleModule()) {
+            const string id = patch.add("sample");
+            if (id.empty()) { say(U"a sound has at most 16 modules"); return; }
+            selected = id;
+        }
+        const Pick chosen = look;
+        Module& m = *patch.find(sampleModule()->id);
+        m.dials[0].choice = chosen.name;
+        m.dials[1].value = chosen.n;
+        m.dials[1].written = chosen.n > 0;
+        m.dials[3].value = 0;
+        m.dials[4].value = 1;
+        writeSynth();
+        runKnob();
+    }
+
+    // ---- touching it
+
+    void scanFinger(int row, int column) {
+        if (finger.down && finger.fresh) {
+            finger.fresh = finger.moved = false;
+            finger.ours = true;
+            finger.x0 = finger.x;
+            finger.y0 = finger.y;
+            dragEnd = Scanner::NOTHING;
+            dragList = -1;
+            if (row > knobTop() && row < buttonTop()) { dragList = row >= knobTop() + 5; dragLook = look; return; }
+            if (row < BOARD || row >= nameRow()) return;
+            const ScanView v = scanView();
+            const Scanner::Spot s = Scanner::at(v, boardX(), boardY());
+            if (s.zone == Scanner::SLICE) { picked = s.index; tryPiece(picked); }
+            else if (s.zone == Scanner::PIECES) cutInto(Scanner::cuts()[size_t(s.index)]);
+            else if (s.zone == Scanner::STEP) setStep(s.index);
+            else if (s.zone == Scanner::OFFER) useLook();
+            else if (s.zone == Scanner::BEGIN || s.zone == Scanner::END) {
+                if (inUse()) dragEnd = s.zone;
+                else say(U"tap use it first");
+            }
+        } else if (finger.down && finger.ours) {
+            const int dx = finger.x - finger.x0;
+            if (std::abs(dx) + std::abs(finger.y - finger.y0) > 10 && !finger.moved) {
+                finger.moved = true;
+                if (dragEnd) { lastEdit = 0; remember('k'); }
+            }
+            if (!finger.moved) return;
+            if (dragEnd) {
+                Module& m = *patch.find(sampleModule()->id);
+                const bool end = dragEnd == Scanner::END;
+                const double u = std::round(Scanner::place(boardX(), Scanner::STRIP) * 1000) / 1000;
+                double& v = m.dials[end ? 4 : 3].value;
+                const double before = v;
+                v = end ? std::max(u, m.dials[3].value + .01) : std::min(u, m.dials[4].value - .01);
+                if (v != before) writeSynth();
+            } else if (dragList >= 0) {        // small moves are exact, wide ones go far
+                const int by = int(std::lround(std::pow(std::abs(dx) / 30.0, 1.4))) * (dx < 0 ? 1 : -1);
+                step(dragLook, dragList, by, now() - heardAt > 0.12);
+            }
+        } else if (!finger.down && finger.ours) {
+            finger.ours = false;
+            const bool list = dragList >= 0, end = dragEnd != Scanner::NOTHING;
+            if (end && finger.moved) { runKnob(); tryOut(pieceFrom(), pieceTo()); }
+            else if (list && finger.moved) { if (unheard) tryLook(); }
+            else if (list) {
+                for (const Item& i : items(dragList)) if (column >= i.from - 1 && column <= i.from + int(i.text.size())) { step(look, dragList, i.index - indexOf(dragList), true); break; }
+            } else if (!finger.moved && row >= nameRow() && row < knobTop()) scanName(row, column);
+            dragList = -1;
+            dragEnd = Scanner::NOTHING;
+        }
+    }
+
+    bool unheard = false;                     // passed by without playing
+
+    void tryLook() { unheard = false; tryOut(pieceFrom(), pieceTo()); }
+
+    int indexOf(int list) const {
+        if (list) return look.n;
+        const auto& all = sampleNames();
+        return int(std::lower_bound(all.begin(), all.end(), look.name) - all.begin());
+    }
+
+    // Goes some steps through the folders, or through the samples of this one.
+    void step(const Pick& from, int list, int by, bool aloud) {
+        const auto& all = sampleNames();
+        if (all.empty()) return;
+        Pick to = from;
+        if (list) to.n = std::clamp(from.n + by, 0, std::max(countOf(from.name) - 1, 0));
+        else {
+            const int at = int(std::lower_bound(all.begin(), all.end(), from.name) - all.begin());
+            to.name = all[size_t(std::clamp(at + by, 0, int(all.size()) - 1))];
+            if (to.name != from.name) to.n = 0;
+        }
+        if (to.name != look.name || to.n != look.n) { look = to; picked = -1; unheard = true; }
+        else if (aloud && !finger.down) unheard = true;                        // again, by a tap
+        if (unheard && aloud) tryLook();
+    }
+
+    void scanName(int row, int column) {
+        for (const Name& n : names())
+            if ((row >= nameRow() + 2) == (n.row > 0) && column >= n.from - 1 && column <= n.from + int(n.text.size())) {
+                if (!n.draft.part.empty()) showDraft(n.draft);
+                else if (!n.synth.empty()) showSynth(n.synth);
+                else {                         // "+ new" is a part that plays this sample
+                    remember('x');
+                    const string part = newPart(look.name, look.name + (look.n ? ":" + std::to_string(look.n) : ""));
+                    if (showDraft({part, look.name, look.n ? std::to_string(look.n) : ""})) say(U"added the part " + decode(part) + U". start plays it");
+                }
+                return;
+            }
+    }
+
+    // ---- drawing it
+
+    ScanView scanView() {
+        ScanView v;
+        v.title = look.name + ":" + std::to_string(look.n);
+        v.from = pieceFrom();
+        v.to = pieceTo();
+        v.pieces = pieces;
+        v.picked = picked;
+        v.steps.assign(16, -1);
+        if (!inUse()) v.offer = sampleModule() || patch.name.empty() ? "use it" : "add it";
+        const double seconds = std::max(landscape().seconds, .001);
+        char length[24];
+        snprintf(length, sizeof length, "   %.2f s", seconds * (v.to - v.from));
+        v.title += length;
+        if (!v.offer.empty()) v.stepsNote = sampleModule() || patch.name.empty() ? "use it to play its slices in steps" : "add it to this sound to use it there";
+        const double u = heard.from + (drawn - heard.start) / seconds;
+        if (drawn >= heard.start && u < heard.to) v.heads.push_back(u);
+
+        Block b;
+        const string part = playingPart();
+        if (!v.offer.empty() || !findPart(part, b)) return v;
+        const Steps s = readSteps(b);
+        if (s.byHand) v.stepsNote = "slices written by hand, see the code";
+        v.steps = s.all;
+        for (const Light& l : lights) {
+            int at, shift;
+            if (l.part != part || l.start > drawn || !locate(l, at, shift)) continue;
+            double from = 0, to = 1;
+            if (s.line >= 0) {
+                if (at != s.line) continue;
+                size_t k = 0;
+                while (k < s.words.size() && s.words[k].first != l.from + shift) k++;
+                if (k == s.words.size()) continue;
+                const size_t place = k * 16 / s.words.size();
+                if (!s.byHand && l.end > drawn) v.lit[place] = true;
+                const int piece = atoi(plain(lines[at]).substr(size_t(s.words[k].first), size_t(s.words[k].second - s.words[k].first)).c_str());
+                from = double(piece % s.pieces) / s.pieces;
+                to = from + 1. / s.pieces;
+            }
+            const double head = v.from + from * (v.to - v.from) + (drawn - l.start) / seconds;
+            if (head < v.from + to * (v.to - v.from)) v.heads.push_back(head);
+        }
+        return v;
+    }
+
+    struct Item { Text text; int from, index; };
+
+    // A list to flick through, with the one in use in the middle.
+    std::vector<Item> items(int list) const {
+        const int count = list ? countOf(look.name) : int(sampleNames().size()), here = indexOf(list);
+        auto text = [&](int i) { return decode(list ? std::to_string(i) : sampleNames()[size_t(i)]); };
+        std::vector<Item> all;
+        if (here >= count) return all;
+        const int middle = screen.cols / 2 - int(text(here).size()) / 2;
+        for (int i = here, at = middle; i < count; i++) {
+            const Text t = text(i);
+            if (at + int(t.size()) > screen.cols - LEFT) break;
+            all.push_back({t, at, i});
+            at += int(t.size()) + 3;
+        }
+        for (int i = here - 1, at = middle; i >= 0; i--) {
+            const Text t = text(i);
+            at -= int(t.size()) + 3;
+            if (at < LEFT) break;
+            all.push_back({t, at, i});
+        }
+        return all;
+    }
+
+    void drawScan() {
+        auto write = [this](Canvas& c, int x, int y, const string& s, Colour colour, bool bold) { screen.text(c, x, y, decode(s), colour, bold); };
+        Scanner::draw(board, landscape(), scanView(), write);
+        screen.cover(board, BOARD);
+        drawNames();
+        const int top = knobTop();
+        const Text place = decode(std::to_string(indexOf(0) + 1) + "/" + std::to_string(sampleNames().size()));
+        screen.text(LEFT, top, U"samples", BRIGHT, true);
+        for (int c = LEFT + 8; c < screen.cols - LEFT - int(place.size()) - 1; c++) screen.put(c, top, U'─', DIM);
+        screen.text(screen.cols - LEFT - int(place.size()), top, place, DIM);
+        for (int list = 0; list < 2; list++) {
+            const int row = top + (list ? 6 : 3), here = indexOf(list);
+            for (const Item& i : items(list)) {
+                screen.text(i.from, row, i.text, i.index == here ? BRIGHT : DIM, i.index == here);
+                for (int c = 0; i.index == here && c < int(i.text.size()); c++) screen.put(i.from + c, row + 1, U'━', BRIGHT);
+            }
+        }
+    }
+
     // ---- drawing
 
     void arrange() {
@@ -1956,8 +2413,11 @@ private:
         if (page == SOUND_PAGE) {
             screen.clear();
             drawHeader();
-            drawSound();
-            drawButtons("");
+            if (scanning) {
+                if (!board.width) board.resize(screen.cols * screen.cw, BOARD_ROWS * screen.ch);
+                drawScan();
+            } else drawSound();
+            drawButtons(scanning ? playingPart() : "");
             screen.flush(false);
             return;
         }
@@ -2042,19 +2502,20 @@ private:
             status = decode(s);
         }
         screen.text(screen.cols - 2 - int(status.size()), 1, status, DIM);
-        for (int i = 0; i < 2; i++) {
-            bool here = (page == SOUND_PAGE) == (i == 1);
-            screen.text(i ? 17 : 10, 1, i ? U"sound" : U"code", here ? BRIGHT : DIM, here);
-            for (int c = 0; here && c < (i ? 5 : 4); c++) screen.put((i ? 17 : 10) + c, 2, U'━', BRIGHT);
+        const Text tabs[] = {U"code", U"sound", U"scan"};
+        const int here = page == CODE_PAGE ? 0 : scanning ? 2 : 1;
+        for (int i = 0, at = 10; i < 3; at += int(tabs[i++].size()) + 3) {
+            screen.text(at, 1, tabs[i], i == here ? BRIGHT : DIM, i == here);
+            for (int c = 0; i == here && c < int(tabs[i].size()); c++) screen.put(at + c, 2, U'━', BRIGHT);
         }
     }
 
     void drawButtons(const string& part) {
         auto it = playing.find(part);
         bool muted = it != playing.end() && it->second;
-        const bool sound = page == SOUND_PAGE;
+        const bool sound = page == SOUND_PAGE, scan = sound && scanning;
         const Text keys[] = {U"^E", sound ? U"^D" : U"^T", U"^K", U"^Z"};
-        const Text names[] = {sound ? U"play" : U"run", sound ? U"remove" : muted ? U"unmute" : U"mute", U"hush", U"undo"};
+        const Text names[] = {sound ? U"play" : U"run", scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute", U"hush", U"undo"};
         for (int i = 0; i < 4; i++) {
             int c = LEFT + i * 14, row = screen.rows - 2;
             bool lit = i == pressed && now() < pressedUntil;
@@ -2072,7 +2533,7 @@ private:
     // ---- the build-up
 
     bool animating() const {
-        if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved))) return true;
+        if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved) || (scanning && (!lights.empty() || now() - heard.start < 3)))) return true;
         return intro || panel || now() < knobsSince + KNOBS_IN;
     }
 
@@ -2322,7 +2783,7 @@ int main(int argc, char** argv) {
         cfmakeraw(&raw);
         tcsetattr(0, TCSANOW, &raw);
         printf("\033[2J\033[HWhat you type here goes to the slop2 screen.\r\n\r\n"
-               "Ctrl+E run   Ctrl+T mute   Ctrl+K hush   Ctrl+Z undo   Ctrl+O sound\r\n"
+               "Ctrl+E run   Ctrl+T mute   Ctrl+K hush   Ctrl+Z undo   Ctrl+O sound   Ctrl+N scan\r\n"
                "\r\n"
                "Leave with Ctrl+B, then D.\r\n");
         fflush(stdout);

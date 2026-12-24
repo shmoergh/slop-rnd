@@ -25,6 +25,7 @@ part you are in, amber is playing, dim is muted or not started.
 | Ctrl+K | Hush everything |
 | Ctrl+Z | Undo |
 | Ctrl+O | Go to the sound page and back |
+| Ctrl+N | Go to the scanner and back |
 
 | Touch | |
 | --- | --- |
@@ -81,3 +82,25 @@ everything. Type on the Pi's screen from there with
 `ssh -t USER@HOST 'tmux attach -t ui'` (leave with Ctrl+B, then D).
 
 `screenshot.py` saves the screen as a PNG and `fake-touch.py` simulates a finger.
+
+## The scanner
+
+The `scan` tab shows a sample as a landscape: time runs from left to right, low
+notes are in front, high notes at the back. A tap on the selected `sample` module
+of the sound page opens it too.
+
+| Touch | What it does |
+|---|---|
+| Drag the `samples` rows sideways | Go through the folders, or the samples of one, and hear them |
+| `use it` / `add it` | Put the sample on the screen into the sound |
+| A slice in the landscape | Play it and pick it for the steps |
+| The orange ends of the waveform | Use only that piece of the sample |
+| `cut into` | How many slices |
+| One of the 16 steps | Play the picked slice there, or nothing |
+| `+ new` | Add a part that plays this sample |
+
+Trying samples changes nothing in the code. The steps are a `slice` line in the
+part, like `slice 8 0 3 ~ 5`, and take over its rhythm. Slices written by hand in
+ways that 16 steps cannot show are left alone, and so are parts with `notes`,
+`chords` or `rhythm`. The ends are `begin` and `end` of the `sample` module, and
+the slices divide what is between them.
