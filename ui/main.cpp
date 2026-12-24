@@ -90,7 +90,8 @@ enum Colour : uint8_t { DIM, AMBER, BRIGHT };
 enum Glow : uint8_t { NONE, HELD, HIT };      // behind notes that are playing
 static const uint32_t BACK = 0x0A0600;
 static const uint32_t PALETTE[] = {0x8C5800, 0xE89600, 0xFFC850};
-static const uint32_t GLOW[] = {BACK, 0x3C2600, 0x8C5800};
+static const uint32_t FAINT = 0x3C2600;
+static const uint32_t GLOW[] = {BACK, FAINT, 0x8C5800};
 
 struct Cell {
     char32_t ch = U' ';
@@ -133,9 +134,23 @@ struct Font {
     }
 };
 
+// A picture to draw freely in, for what the text grid cannot show.
+struct Canvas {
+    int width = 0, height = 0;
+    std::vector<uint32_t> pixels;
+
+    void resize(int w, int h) { width = w; height = h; pixels.assign(size_t(w) * h, BACK); }
+    void fill(int x, int y, int w, int h, uint32_t colour) {
+        int x0 = std::max(x, 0), x1 = std::min(x + w, width);
+        for (int j = std::max(y, 0); j < std::min(y + h, height) && x0 < x1; j++)
+            std::fill(pixels.begin() + size_t(j) * width + x0, pixels.begin() + size_t(j) * width + x1, colour);
+    }
+};
+
 class Screen {
 public:
     int cols, rows, cw, ch, ox, oy;
+    int scan = -1;                            // height of a bright line across the text, or -1
 
     Screen()
         : regular("/usr/share/consolefonts/Uni2-Terminus28x14.psf.gz"),
@@ -174,8 +189,37 @@ public:
         for (char32_t c : s) put(col++, row, c, colour, isBold);
     }
 
+    Cell& at(int col, int row) { return cells[row * cols + col]; }
+
+    // Text on a canvas, at a pixel position.
+    void text(Canvas& canvas, int x, int y, const Text& s, Colour colour, bool isBold = false) const {
+        const Font& font = isBold ? bold : regular;
+        for (char32_t c : s) {
+            auto it = font.glyphs.find(c);
+            if (it == font.glyphs.end()) it = font.glyphs.find(U'?');
+            for (int j = 0; j < ch; j++)
+                for (int i = 0; i < cw; i++)
+                    if (it->second[j * font.stride + i / 8] >> (7 - i % 8) & 1) canvas.fill(x + i, y + j, 1, 1, PALETTE[colour]);
+            x += cw;
+        }
+    }
+
+    // Shows a canvas in place of the text from a row on, until uncover().
+    void cover(const Canvas& canvas, int row) {
+        coverFrom = row;
+        coverTo = row + canvas.height / ch;
+        for (int y = 0; y < canvas.height; y++)
+            memcpy(pixels + size_t(oy + row * ch + y) * pitch + ox, &canvas.pixels[size_t(y) * canvas.width], canvas.width * 4);
+    }
+
+    void uncover() {
+        for (int i = coverFrom * cols; i < coverTo * cols; i++) shown[i].ch = 0;
+        coverFrom = coverTo = 0;
+    }
+
     // Draws the cells that changed, or everything when asked to.
     void flush(bool all) {
+        int scanRow = scan < 0 ? -1 : scan / ch;
         if (all) {
             for (int y = 0; y < height; y++)
                 if (y < oy || y >= oy + rows * ch) std::fill_n(pixels + size_t(y) * pitch, width, BACK);
@@ -185,10 +229,13 @@ public:
                 }
         }
         for (int i = 0; i < cols * rows; i++) {
-            if (!all && cells[i] == shown[i]) continue;
-            draw(i % cols, i / cols, cells[i]);
+            int row = i / cols;
+            if (row >= coverFrom && row < coverTo) continue;
+            if (!all && cells[i] == shown[i] && row != scanRow && row != shownScanRow) continue;
+            draw(i % cols, row, cells[i]);
             shown[i] = cells[i];
         }
+        shownScanRow = scanRow;
     }
 
 private:
@@ -200,13 +247,14 @@ private:
         if (cell.inverse) std::swap(ink, paper);
         for (int y = 0; y < ch; y++) {
             uint32_t* out = pixels + size_t(oy + row * ch + y) * pitch + ox + col * cw;
+            if (row * ch + y == scan) { std::fill_n(out, cw, PALETTE[BRIGHT]); continue; }
             const uint8_t* line = it->second.data() + y * font.stride;
             for (int x = 0; x < cw; x++) out[x] = line[x / 8] >> (7 - x % 8) & 1 ? ink : paper;
         }
     }
 
     Font regular, bold;
-    int width, height, pitch;
+    int width, height, pitch, coverFrom = 0, coverTo = 0, shownScanRow = -1;
     uint32_t* pixels;
     std::vector<Cell> cells, shown;
 };
@@ -459,7 +507,7 @@ public:
             if (touch < 0) openTouch();         // its driver may load after us
 
             pollfd fds[] = {{0, POLLIN, 0}, {tidal.out, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {lightsIn, POLLIN, 0}};
-            double until = now() + (dirtyKnob ? 0.03 : !started || now() < pressedUntil ? 0.08 : 0.25);
+            double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
             for (int events = 1; events;) {         // news of notes to come needs no drawing yet
                 double wait = std::max(std::min(until, nextLight()) - now(), 0.0);
                 events = poll(fds, 5, int(std::ceil(wait * 1000)));
@@ -474,7 +522,7 @@ public:
             if (fds[2].revents & POLLIN) touched();
             if (fds[3].revents & POLLIN) audioStatus();
             if (!started) checkLoading();
-            if (now() - lastPoll > 1) {
+            if (now() - lastPoll > (audioRate ? 1 : 0.25)) {
                 lastPoll = now();
                 everySecond();
             }
@@ -507,8 +555,8 @@ private:
     bool started = false;                     // Tidal and the sound are both up
     std::vector<Text> waiting;                // blocks run before that
 
-    // The loading strip. Neither program reports progress, so the bars follow
-    // how long loading took last time and only fill up when it is really done.
+    // Neither program reports progress while loading, so the bars follow how
+    // long it took last time and only fill up when it is really done.
     struct Loader { const char32_t* name; const char* marker; double expected; double begun; bool done; };
     Loader loaders[2] = {{U"supercollider", "/tmp/superdirt-ready", 11, now(), false},
                          {U"tidal", "/tmp/tidal-ready", 8, now(), false}};
@@ -518,6 +566,15 @@ private:
     std::vector<Light> lights;
     double drawn = 0;
     static constexpr double FLASH = 0.09;
+
+    // The build-up at the start: a line sweeps down and leaves the code behind,
+    // while a panel in place of the knobs draws waves as far as things have
+    // loaded. The waves jump with the first notes, then the knobs take over.
+    static constexpr double SWEEP = 0.8, FOLD = 0.25, KNOBS_IN = 0.7;
+    double introSince = now(), panelSince = now(), knobsSince = 0, foldAt = 1e18, progress = 0;
+    bool intro = true, panel = true;
+    int chimeRun = 0, audioRate = 0;
+    Canvas canvas;
 
     int pressed = -1;                         // the button to light up
     double pressedUntil = 0;
@@ -683,7 +740,13 @@ private:
         started = true;
         std::vector<Text> blocks;
         blocks.swap(waiting);
-        if (chime && blocks.empty()) submit(U"once $ n \"0 2 4\" # sound \"arpy\" # gain 0.9", U"", 0, true);
+        foldAt = now() + 0.6;
+        if (chime && blocks.empty()) {
+            // Marked, so that the waves can follow its notes.
+            chimeRun = runs + 1;
+            submit(markStrings(U"once $ n \"0 2 4\" # sound \"arpy\" # gain 0.9", chimeRun), U"", 0, true);
+            foldAt = now() + 2.5;             // moved when the notes are known
+        }
         for (const Text& t : blocks) {
             messages.erase(t);
             submit(t, t, patternOf(t), false);
@@ -738,7 +801,11 @@ private:
         cps = 0;
         tidal.start();
         loaders[1].done = false;
-        loaders[1].begun = now();
+        loaders[1].begun = panelSince = now();
+        panel = true;
+        foldAt = 1e18;
+        progress = 0;
+        chimeRun = 0;
     }
 
     void output() {
@@ -813,7 +880,10 @@ private:
         ssize_t n;
         Light light;
         while ((n = recv(lightsIn, p, sizeof p, 0)) > 0)
-            if (readLight(p, size_t(n), light) && lights.size() < 2000) lights.push_back(light);
+            if (readLight(p, size_t(n), light) && lights.size() < 2000) {
+                lights.push_back(light);
+                if (light.run == chimeRun && started && panel) foldAt = light.start + 0.4;
+            }
         double t = now();
         lights.erase(std::remove_if(lights.begin(), lights.end(), [&](const Light& l) { return l.end < t - 0.1; }), lights.end());
     }
@@ -920,12 +990,19 @@ private:
         col = std::clamp(col, 0, int(lines[line].size()));
     }
 
+    // Nobody has to wait for an animation: any key or touch ends it.
+    void skipAnimation() {
+        intro = false;
+        if (started && panel) foldAt = std::min(foldAt, now());
+    }
+
     string keyBuffer;
 
     void keys() {
         char chunk[4096];
         ssize_t n = read(0, chunk, sizeof chunk);
         if (n <= 0) { quit = 1; return; }
+        skipAnimation();
         keyBuffer.append(chunk, n);
         while (!keyBuffer.empty()) {
             size_t used = key(keyBuffer);
@@ -1017,6 +1094,7 @@ private:
     void fingerFrame() {
         int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
         if (finger.down && finger.fresh) {
+            skipAnimation();
             finger.fresh = finger.moved = false;
             finger.ours = true;
             finger.x0 = finger.x;
@@ -1029,7 +1107,7 @@ private:
                 return;
             }
             Block b;
-            if (row > knobTop() && blockAt(line, b) && patternOf(blockText(b))) {
+            if (!panel && row > knobTop() && blockAt(line, b) && patternOf(blockText(b))) {
                 int k = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0);
                 Setting s = find(b, KNOBS[k]);
                 if (!s.present || s.number) {
@@ -1128,6 +1206,11 @@ private:
             memcpy(&load, &raw, 4);
             cpu = load;
             cpuTime = now();
+            uint64_t bits = 0;                                  // the first double: the sample rate
+            for (size_t i = at + 8; i < at + 16 && i < size_t(n); i++) bits = bits << 8 | p[i];
+            double rate;
+            memcpy(&rate, &bits, 8);
+            if (rate > 1000 && rate < 1e6) audioRate = int(rate);
         }
     }
 
@@ -1233,9 +1316,10 @@ private:
             screen.put(CODE + col - layout[cursorRow].from, TOP + at, under, BRIGHT, false, true);
         }
 
-        drawKnobs(inBlock ? &current : nullptr);
+        if (panel) drawPanel();
+        else drawKnobs(inBlock ? &current : nullptr);
         drawButtons(inBlock ? patternOf(blockText(current)) : 0);
-        if (!started && tidal.running) drawLoading();
+        sweep();
         screen.flush(false);
     }
 
@@ -1258,21 +1342,139 @@ private:
         }
     }
 
-    void drawLoading() {
-        const int BAR = 14, starts[] = {LEFT, LEFT + 33};
-        for (int i = 0; i < 2; i++) {
-            const Loader& l = loaders[i];
-            double elapsed = now() - l.begun;
-            int c = starts[i];
-            screen.text(c, 2, l.name, l.done ? BRIGHT : AMBER);
-            c += int(Text(l.name).size()) + 1;
-            if (!l.done && elapsed > 60) {
-                screen.text(c, 2, U"no answer", BRIGHT);
-                continue;
+    // ---- the build-up
+
+    bool animating() const { return intro || panel || now() < knobsSince + KNOBS_IN; }
+
+    static double part(double t, double from, double length) { return std::clamp((t - from) / length, 0.0, 1.0); }
+
+    // Hides the text that the line has not reached yet.
+    void sweep() {
+        double t = drawn - introSince;
+        if (t > SWEEP + 0.4) intro = false;
+        screen.scan = -1;
+        if (!intro) return;
+        int bottom = knobTop() - 1, y = int(part(t, 0, SWEEP) * bottom * screen.ch);
+        if (t < SWEEP) screen.scan = y;
+        for (int row = 0; row < screen.rows; row++) {
+            if (row >= bottom && row < buttonTop()) continue;
+            int distance = row < bottom ? y - row * screen.ch : 0;
+            for (int c = 0; c < screen.cols; c++) {
+                Cell& cell = screen.at(c, row);
+                if (row >= bottom) {                            // the buttons, typed from the left
+                    if (c > part(t, SWEEP - 0.3, 0.5) * screen.cols) cell = Cell{};
+                } else if (distance < screen.ch) {
+                    cell = Cell{};
+                    if (row % 3 == 1 && c % 5 == 2) { cell.ch = U'·'; cell.colour = DIM; }
+                } else if (distance < 4 * screen.ch && t < SWEEP && cell.ch != U' ') {
+                    unsigned noise = unsigned(c * 7 + row * 13 + int(t * 30) * 5);
+                    if (noise % 4 * screen.ch >= unsigned(distance - screen.ch)) cell.ch = U"#%&/<>=+*$01[]{}"[noise % 16];
+                    cell.colour = BRIGHT;
+                    cell.inverse = false;
+                }
             }
-            int filled = l.done ? BAR : std::min(BAR - 1, int(elapsed / l.expected * BAR));
-            for (int x = 0; x < BAR; x++) screen.put(c + x, 2, x < filled ? U'━' : U'─', x < filled ? BRIGHT : DIM);
         }
+    }
+
+    // Shoots up with every note and falls back.
+    double jump() const {
+        double most = 0;
+        for (const Light& l : lights) if (l.start <= drawn) most = std::max(most, std::exp((l.start - drawn) * 9));
+        return most;
+    }
+
+    void drawPanel() {
+        if (drawn > foldAt + FOLD) {
+            panel = false;
+            knobsSince = drawn;
+            screen.uncover();
+            return;
+        }
+        double t = drawn - panelSince - (intro ? 0.5 : 0), target = 1, kick = started ? jump() : 0;
+        for (const Loader& l : loaders)
+            if (!l.done) target = std::min(target, std::min(0.95, (drawn - l.begun) / l.expected));
+        progress += (target - progress) * 0.25;
+
+        const int row = knobTop() - 1, cw = screen.cw, ch = screen.ch;
+        if (!canvas.width) canvas.resize(screen.cols * cw, 10 * ch);
+        canvas.fill(0, 0, canvas.width, canvas.height, BACK);
+        for (int y = ch; y < canvas.height; y += 2 * ch)
+            for (int x = 2 * cw; x < canvas.width - cw; x += 5 * cw) canvas.fill(x, y, 3, 3, FAINT);
+        if (t > 0.4) drawWaves(3 * cw, 24, 26 * cw, canvas.height - 48, kick);
+        drawStates(32 * cw, 38, t - 0.4);
+
+        // Corners that spread to their places.
+        double open = 1 - std::pow(1 - part(t, 0, 0.4), 3);
+        if (t > 0) {
+            uint32_t colour = PALETTE[kick > 0.3 ? BRIGHT : AMBER];
+            int in = int((1 - open) * 60), arm = int(34 * open), x0 = 2 * cw + in, y0 = 6 + in;
+            int x1 = canvas.width - 2 * cw - in, y1 = canvas.height - 6 - in;
+            for (int x : {x0, x1 - arm}) for (int y : {y0, y1 - 3}) canvas.fill(x, y, arm, 3, colour);
+            for (int x : {x0, x1 - 3}) for (int y : {y0, y1 - arm}) canvas.fill(x, y, 3, arm, colour);
+        }
+
+        // At the end it closes like a shutter.
+        int shut = int(part(drawn, foldAt, FOLD) * canvas.height / 2);
+        if (shut) {
+            canvas.fill(0, 0, canvas.width, shut, BACK);
+            canvas.fill(0, canvas.height - shut, canvas.width, shut, BACK);
+            canvas.fill(2 * cw, shut, canvas.width - 4 * cw, 2, PALETTE[BRIGHT]);
+            canvas.fill(2 * cw, canvas.height - shut - 2, canvas.width - 4 * cw, 2, PALETTE[BRIGHT]);
+        }
+        screen.cover(canvas, row);
+    }
+
+    // Rows of waves from back to front, each hiding what is behind it. A
+    // crosshair follows the point being drawn.
+    void drawWaves(int left, int top, int width, int height, double kick) {
+        const int ROWS = 12;
+        const float time = float(drawn - panelSince), swing = float(height * (0.24 + 0.2 * kick));
+        for (int i = 0; i < ROWS && i < progress * ROWS; i++) {
+            float depth = float(i) / (ROWS - 1), f = float(i);
+            int inset = int((1 - depth) * width * 0.14f), base = top + int(height * (0.3f + depth * 0.68f));
+            int span = width - 2 * inset;
+            double amount = std::min(progress * ROWS - i, 1.0);
+            bool drawing = amount < 1 && !started;
+            uint32_t colour = PALETTE[drawing || kick > 0.3 ? BRIGHT : depth < 0.35f ? DIM : AMBER];
+            int before = base, y = base, end = int(span * amount);
+            for (int x = 0; x < end; x++, before = y) {
+                float u = float(x) / span, bell = (u - 0.5f) * 4.2f;
+                float wave = std::fabs(std::sin(u * 17 + f * 1.3f + time * 1.6f) * 0.55f + std::sin(u * 31 - f * 0.9f - time * 2.3f) * 0.3f
+                                       + std::sin(u * 7 + f * 0.5f + time) * 0.35f);
+                y = base - int(std::exp(-bell * bell) * wave * swing);
+                canvas.fill(left + inset + x, y, 1, base + 3 - y, BACK);
+                canvas.fill(left + inset + x, std::min(before, y), 1, std::abs(y - before) + 2, colour);
+            }
+            if (drawing) {
+                int x = left + inset + end;
+                canvas.fill(x, top, 1, height, PALETTE[DIM]);
+                canvas.fill(left, y, width, 1, PALETTE[DIM]);
+                canvas.fill(x - 4, y - 4, 8, 8, PALETTE[BRIGHT]);
+            }
+        }
+    }
+
+    void drawStates(int left, int top, double t) {
+        const int WIDE = 21, ch = screen.ch, cw = screen.cw;
+        auto state = [&](int line, const Text& name, const Text& value, bool done) {
+            double shown = part(t, line * 0.08, 0.3);
+            screen.text(canvas, left, top + line * ch, name.substr(0, size_t(shown * name.size())), done ? BRIGHT : AMBER);
+            if (shown == 1) screen.text(canvas, left + (WIDE - int(value.size())) * cw, top + line * ch, value, done ? BRIGHT : DIM);
+        };
+        for (int i = 0; i < 2; i++) {
+            const Loader& l = loaders[1 - i];
+            double amount = l.done ? 1 : std::min((drawn - l.begun) / l.expected, 0.99);
+            Text value = l.done ? U"ok" : drawn - l.begun > 60 ? U"no answer" : decode(std::to_string(int(amount * 100)) + "%");
+            state(i * 2, l.name, value, l.done);
+            if (t < 0.3) continue;
+            int y = top + (i * 2 + 1) * ch + 6, width = WIDE * cw, filled = int(width * amount);
+            canvas.fill(left, y, width, 14, FAINT);
+            for (int j = 0; j < 14; j++)                        // slanted stripes
+                for (int x = 0; x < filled; x++)
+                    if ((x + j) % 10 < 6) canvas.fill(left + x, y + j, 1, 1, PALETTE[l.done ? BRIGHT : AMBER]);
+        }
+        state(5, U"audio", audioRate ? decode(std::to_string(audioRate / 1000) + " kHz") : U"wait", audioRate);
+        state(6, U"queued", decode(std::to_string(waiting.size())), !waiting.empty());
     }
 
     void drawKnobs(const Block* b) {
@@ -1285,6 +1487,8 @@ private:
         for (int c = from; c < screen.cols - 2; c++) screen.put(c, top, U'─', DIM);
         const int BAR = 11;
         for (int i = 0; i < int(KNOBS.size()); i++) {
+            double in = part(drawn, knobsSince + i * 0.04, KNOBS_IN - 0.32);   // they rise one after another
+            if (in == 0) continue;
             const Knob& knob = KNOBS[i];
             Setting s = pattern ? find(*b, knob) : Setting{};
             int c = LEFT + i % 4 * 14, r = top + 2 + i / 4 * 4;
@@ -1292,7 +1496,7 @@ private:
             Text value = !s.present ? U"" : s.number ? lines[s.line].substr(s.from, s.to - s.from) : U"…";
             if (value.size() > 5) value.resize(5);
             screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
-            int filled = s.number ? int(std::lround(knob.toAmount(s.value) * BAR)) : 0;
+            int filled = s.number ? int(std::lround(knob.toAmount(s.value) * BAR * in)) : 0;
             for (int x = 0; x < BAR; x++) screen.put(c + x, r + 1, x < filled ? U'━' : U'─', x < filled ? BRIGHT : DIM);
         }
     }

@@ -25,8 +25,11 @@ are in, amber is playing, dim is muted or not started.
 | Drag a knob sideways | Change that value in the code, live if it is playing |
 | Tap `run`, `mute`, `hush` or `undo` | Same as the key next to it |
 
-While Tidal and SuperCollider load, two bars at the top show how far they are,
-going by how long it took last time. Code run before that waits for the sound.
+At the start a line sweeps down and leaves the code behind, in under a second.
+Any key or touch skips it. Until the sound is ready, a panel in place of the
+knobs draws waves, as far as Tidal and SuperCollider have loaded going by how
+long it took last time. Code run before that waits, counted as `queued`. The
+waves jump with the first notes, then the knobs appear.
 
 Notes light up in the code while they play: strong when they start, softer until
 they end. Tidal sends the place of each note over UDP port 57121, from the
