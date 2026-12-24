@@ -55,13 +55,59 @@ struct Kind {
     Role role;
     bool bare;                                 // no value after the word itself
     std::vector<Dial> dials;                   // unless bare, the first is that value
+    bool ready = false;                        // a synth of SuperDirt, used as it is
 };
+
+// The synths that come with SuperDirt, with the knobs they have and where those
+// stand: name, lowest, highest, usual. "~" is one that feels even in ratios.
+inline std::vector<Kind> readyKinds(const Dial& level, const Dial& octave, const Dial& tune) {
+    static const char* const ALL[] = {
+        "supersaw+ voice 0 1 .5 semitone -24 24 12 resonance 0 1 .2 rate~ .1 10 1 lfo 0 4 1 pitch1~ .1 10 1 decay 0 1 0",
+        "supersquare+ voice 0 1 .5 semitone -24 24 12 resonance 0 1 .2 rate~ .1 10 1 lfo 0 4 1 pitch1~ .1 10 1 decay 0 1 0",
+        "superpwm+ voice 0 1 .5 semitone -24 24 12 resonance 0 1 .2 rate~ .1 10 1 lfo 0 4 1 pitch1~ .1 10 1 decay 0 1 0",
+        "supercomparator+ voice 0 1 .5 resonance 0 1 .5 rate~ .1 10 1 lfo 0 4 1 pitch1~ .1 10 1 decay 0 1 0",
+        "superchip+ voice 0 2 0 slide -1 1 0 pitch2 .5 8 2 pitch3 .5 8 3 rate~ .1 10 1",
+        "superreese+ voice 0 1 0 detune 0 4 0", "superhoover+ slide -1 1 0 decay 0 1 0",
+        "superzow+ decay 0 1 0 slide 0 4 1 detune 0 4 1", "superpiano+ velocity 0 1 1 detune 0 1 .1 muffle 0 2 1 stereo 0 1 .2",
+        "superhammond+ voice 0 9 0 perc 0 2 0 percf 1 4 2 vibrato 0 2 .5 vrate~ .1 20 7 decay 0 1 0",
+        "supervibe+ decay 0 1 0 velocity 0 1 1 modamp 0 4 1 modfreq~ .1 20 7 detune 0 1 0", "supermandolin+ detune 0 1 .2",
+        "superfork+", "supergong+ voice 0 1 0 decay~ .1 10 1", "superhex+ rate~ .1 10 1",
+        "superprimes+ voice 0 1 0 detune 0 1 0 rate~ .1 10 1", "superwavemechanics+ voice 0 1 0 detune 0 1 0 resonance 0 1 0",
+        "supertron+ voice 0 4 0 detune 0 1 0", "supergrind+ voice 0 1 0 detune 0 1 0 rate~ .1 10 1", "superstatic+", "supersiren+",
+        "supernoise+ voice 0 1 0 pitch1~ .1 10 1 rate~ .1 10 1 resonance 0 1 0 slide -1 1 0", "psin+ modfreq~ 1 400 40", "imp+",
+        "cyclo+ ratio .25 4 1", "gabor+ width .05 1 .3", "super808 voice 0 1 0 rate~ .1 10 1", "superkick pitch1~ .1 10 1 decay~ .1 10 1",
+        "supersnare decay~ .1 10 1", "superhat", "superclap rate~ .1 10 1 pitch1~ .1 10 1", "soskick+ voice 0 10 1 pitch1 0 100 0",
+        "sossnare+ voice 0 1 .385 semitone 0 1 .452 pitch1~ 200 8000 2000 resonance 0 1 .1", "sostoms+ voice 0 1 .5",
+        "soshats+ pitch1~ 20 2000 238.5 resonance 0 4 1"};
+    std::vector<Kind> all;
+    for (const std::string line : ALL) {
+        std::vector<std::string> w;
+        for (size_t i = 0; i < line.size();) {
+            size_t end = std::min(line.find(' ', i), line.size());
+            w.push_back(line.substr(i, end - i));
+            i = end + 1;
+        }
+        bool pitched = w[0].back() == '+';                     // the others don't care about the note
+        if (pitched) w[0].pop_back();
+        Kind k{w[0], Kind::SOURCE, false, {level}, true};
+        for (size_t i = 1; i + 3 < w.size(); i += 4) {
+            bool ratio = w[i].back() == '~';
+            if (ratio) w[i].pop_back();
+            Dial::Curve curve = ratio ? Dial::LOG : w[i] == "semitone" && w[0] != "sossnare" ? Dial::WHOLE : Dial::LINEAR;
+            k.dials.push_back({w[i], atof(w[i + 1].c_str()), atof(w[i + 2].c_str()), atof(w[i + 3].c_str()), curve, w[i], {}});
+        }
+        if (pitched) { k.dials.push_back(octave); k.dials.push_back(tune); }
+        all.push_back(k);
+    }
+    return all;
+}
 
 inline const std::vector<Kind>& kinds() {
     using D = Dial;
     static const D level{"level", 0, 1, .8, D::LINEAR, "", {}}, octave{"octave", -3, 3, 0, D::WHOLE, "", {}},
         tune{"tune", -12, 12, 0, D::WHOLE, "", {}}, detune{"detune", -1, 1, 0, D::LINEAR, "", {}};
-    static const std::vector<Kind> all = {
+    static const std::vector<Kind> all = [] {
+    std::vector<Kind> own = {
         {"saw", Kind::SOURCE, false, {level, octave, tune, detune}},
         {"pulse", Kind::SOURCE, false, {level, {"width", .05, .95, .5, D::LINEAR, "", {}}, octave, tune, detune}},
         {"tri", Kind::SOURCE, false, {level, octave, tune, detune}},
@@ -71,7 +117,8 @@ inline const std::vector<Kind>& kinds() {
         {"noise", Kind::SOURCE, false, {level, {"colour", 0, 1, 1, D::LINEAR, "", {}}}},
         {"sample", Kind::SOURCE, false, {{"sample", 0, 1, 0, D::CHOICE, "", {}}, {"n", 0, 63, 0, D::WHOLE, "", {}}, level,
                                          {"begin", 0, 1, 0, D::LINEAR, "begin", {}}, octave, tune}},
-        {"lpf", Kind::EFFECT, false, {{"lpf", 30, 16000, 1200, D::LOG, "cutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "resonance", {}}}},
+        {"lpf", Kind::EFFECT, false, {{"lpf", 30, 16000, 1200, D::LOG, "cutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "resonance", {}},
+                                       {"slope", 0, 1, 0, D::CHOICE, "", {"steep", "soft"}}}},
         {"hpf", Kind::EFFECT, false, {{"hpf", 20, 8000, 200, D::LOG, "hcutoff", {}}, {"res", 0, 1, .1, D::LINEAR, "hresonance", {}}}},
         {"bpf", Kind::EFFECT, false, {{"bpf", 30, 12000, 800, D::LOG, "bandf", {}}, {"res", 0, 1, .3, D::LINEAR, "bandq", {}}}},
         {"drive", Kind::EFFECT, false, {{"drive", 0, 1, .3, D::LINEAR, "shape", {}}}},
@@ -89,6 +136,9 @@ inline const std::vector<Kind>& kinds() {
         {"out", Kind::OUT, false, {level, {"attack", .001, 4, .001, D::LOG, "attack", {}}, {"decay", .005, 4, .3, D::LOG, "decay", {}},
                                    {"sustain", 0, 1, .7, D::LINEAR, "", {}}, {"release", .005, 4, .1, D::LOG, "release", {}}}},
     };
+    for (const Kind& k : readyKinds(level, octave, tune)) own.push_back(k);
+    return own;
+    }();
     return all;
 }
 
@@ -150,6 +200,7 @@ public:
 
     std::string name;
     std::vector<Module> modules;
+    std::map<std::string, double> seconds;     // how long the samples are, by module
 
     Module* find(const std::string& id) {
         for (Module& m : modules) if (m.id == id) return &m;
@@ -294,10 +345,14 @@ public:
 
     // Adds what the sound needs to know for one note. "length" is how long the
     // key is held; the note lasts longer when it fades out slowly.
-    void prepare(Controls& c, double length) const {
+    // "key" is the lowest note, from middle c.
+    void prepare(Controls& c, double length, double key = 0) const {
         auto it = c.find("sustain");
         if (it != c.end()) length = it->second.number;
         else if ((it = c.find("legato")) != c.end()) length *= it->second.number;
+        else if (double whole = sampleLength(c, key)) length = whole;
+        bool ownDecay = false;                                 // then "decay" is not about the output
+        for (const Module& m : modules) for (const Dial& d : m.kind->dials) ownDecay = ownDecay || (m.kind->ready && d.word == "decay");
         c.erase("legato");
         std::set<std::string> used;
         double attack = 0, decay = 0, release = 0;
@@ -307,7 +362,11 @@ public:
                 if (d.curve == Dial::CHOICE || d.word == "n") continue;
                 double v = m.dials[i].value;
                 auto own = d.control.empty() ? c.end() : c.find(d.control);
-                if (own != c.end() && own->second.numeric) { v = own->second.number; used.insert(d.control); }
+                if (m.is(Kind::OUT) && ownDecay && d.word == "decay") own = c.end();
+                if (own != c.end() && own->second.numeric) {
+                    v = own->second.number;
+                    if (!m.kind->ready) used.insert(d.control);    // SuperDirt gives those to its effects as well
+                }
                 if (m.is(Kind::SPACE)) { c[d.control] = Atom(v); used.erase(d.control); continue; }
                 if (m.is(Kind::OUT) && d.word == "attack") attack = v;
                 if (m.is(Kind::OUT) && d.word == "decay") decay = v;
@@ -323,6 +382,24 @@ public:
     }
 
 private:
+    // A sound made of samples only plays them to their end, like samples do.
+    double sampleLength(const Controls& c, double key) const {
+        auto given = [&](const char* name, double usual) {
+            auto it = c.find(name);
+            return it != c.end() && it->second.numeric ? it->second.number : usual;
+        };
+        double longest = 0;
+        for (const Module& m : modules) {
+            if (!m.is(Kind::SOURCE)) continue;
+            auto known = seconds.find(m.id);
+            if (m.kind->word != "sample" || known == seconds.end()) return 0;
+            double rate = std::pow(2, (key + 12 * m.dials[4].value + m.dials[5].value) / 12) * std::fabs(given("speed", 1));
+            double part = std::fabs(given("end", 1) - given("begin", m.dials[3].value));
+            longest = std::max(longest, known->second * part / std::max(rate, .01));
+        }
+        return std::min(longest, 60.0);
+    }
+
     std::string comment;
     std::vector<std::string> below;
 
@@ -435,8 +512,8 @@ private:
         const Kind* k = kindOf(words[0].text);
         if (!k) {
             std::vector<std::string> known;
-            for (const Kind& kind : kinds()) known.push_back(kind.word);
-            fail("I don't know the module " + words[0].text + ". There are: " + list(known), n, words[0].at);
+            for (const Kind& kind : kinds()) if (!kind.ready) known.push_back(kind.word);
+            fail("I don't know the module " + words[0].text + ". There are: " + list(known) + ", and synths like supersaw", n, words[0].at);
         }
         if (out.modules.size() >= Patch::MOST) fail("a synth has at most 16 modules", n, words[0].at);
         if (k->role == Kind::SPACE || k->role == Kind::OUT)

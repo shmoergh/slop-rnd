@@ -344,6 +344,49 @@ static bool soundExists(string name) {
     return SYNTHS.count(name) || !exists(folder.c_str()) || exists((folder + name).c_str());
 }
 
+// How long a sample is, going by the size of its file, or 0.
+static double sampleSeconds(const string& name, int n) {
+    static std::map<string, double> known;
+    const string id = name + ":" + std::to_string(n);
+    auto it = known.find(id);
+    if (it != known.end()) return it->second;
+    const string folder = string(getenv("HOME")) + "/.local/share/SuperCollider/downloaded-quarks/Dirt-Samples/" + name + "/";
+    std::vector<string> files;
+    DIR* dir = opendir(folder.c_str());
+    while (dirent* e = dir ? readdir(dir) : nullptr) {
+        string file = e->d_name, end = file.size() > 4 ? file.substr(file.size() - 4) : "";
+        for (char& c : end) c = char(tolower(c));
+        if (end == ".wav") files.push_back(file);
+    }
+    if (dir) closedir(dir);
+    if (files.empty()) return known[id] = 0;
+    std::sort(files.begin(), files.end());                  // as SuperDirt numbers them
+    std::ifstream in(folder + files[size_t(n) % files.size()], std::ios::binary);
+    char head[12];
+    double seconds = 0, rate = 0;
+    in.read(head, 12);
+    for (char chunk[8]; in.read(chunk, 8);) {
+        uint32_t size, bytes;
+        memcpy(&size, chunk + 4, 4);
+        if (memcmp(chunk, "fmt ", 4) == 0) {
+            char format[16];
+            in.read(format, 16);
+            memcpy(&bytes, format + 8, 4);
+            rate = bytes;
+            in.seekg(std::streamoff(size) - 16 + size % 2, std::ios::cur);
+        } else if (memcmp(chunk, "data", 4) == 0) { seconds = rate > 0 ? size / rate : 0; break; }
+        else in.seekg(std::streamoff(size) + size % 2, std::ios::cur);
+    }
+    return known[id] = seconds;
+}
+
+static std::shared_ptr<const Patch> measured(Patch p) {
+    for (const Module& m : p.modules)
+        if (m.kind->word == "sample")
+            if (double s = sampleSeconds(m.dials[0].choice, int(m.dials[1].value))) p.seconds[m.id] = s;
+    return std::make_shared<const Patch>(p);
+}
+
 static bool blank(const Text& s) { return s.find_first_not_of(U" \t") == Text::npos; }
 
 struct Block { int first, last; };   // inclusive line numbers
@@ -549,7 +592,7 @@ private:
             Program p = Compiler::compile(plainLines(t));
             if (p.tempo > 0) player.tempo(p.tempo);
             if (p.patch) {
-                player.synth(p.patch);
+                player.synth(measured(*p.patch));
                 synths.insert(p.patch->name);
                 for (const Module& s : p.patch->modules)
                     if (s.kind->word == "sample" && !soundExists(s.dials[0].choice)) m.lines.push_back(U"there is no sound called " + decode(s.dials[0].choice));
@@ -673,8 +716,10 @@ private:
         for (const Light& light : player.lights()) {
             if (light.run == chimeRun && panel) foldAt = light.start + 0.4;
             if (lights.size() < 2000) lights.push_back(light);
+            if (page == SOUND_PAGE && !draft.part.empty() && light.part == draft.part && hits.size() < 1000)
+                hits.push_back({patch.name, light.start, light.end - light.start, 0, player.tempo() / 240});
         }
-        for (const Hit& h : player.hits()) if (h.synth == patch.name && hits.size() < 1000) hits.push_back(h);
+        for (const Hit& h : player.hits()) if ((h.synth == patch.name || (h.synth == "preview0" && !draft.part.empty())) && hits.size() < 1000) hits.push_back(h);
         for (auto& bad : player.troubles()) {
             playing.erase(bad.first);
             Block b;
@@ -828,7 +873,7 @@ private:
         unsigned char c = s[0];
         if (c == 27) {
             if (s.size() == 1) {                                          // Escape alone
-                if (picking) picking = false;
+                if (picking) picking = 0;
                 else closeSound();
                 return 1;
             }
@@ -980,14 +1025,22 @@ private:
             else if (button == 1) removeModule();
             else {
                 const string name = patch.name;
-                picking = false;
+                const Draft was = draft.part.empty() ? origin : draft;
+                const bool open = !draft.part.empty();
+                picking = 0;
                 undo();
                 std::vector<string> left = synthNames();
-                if (!showSynth(name) && page == SOUND_PAGE) {
-                    patch = Patch{};
-                    if (!left.empty()) showSynth(left[0]);
-                }
-                if (page == SOUND_PAGE) runSynth();
+                Block b;
+                if (open || !findSynth(name, b)) {            // back to what the part played before
+                    if (!was.part.empty() && showDraft(was)) {
+                        if (!open && playing.count(was.part) && findPart(was.part, b)) evaluate(blockText(b));
+                    } else {
+                        patch = Patch{};
+                        draft = {};
+                        if (!left.empty()) showSynth(left[0]);
+                    }
+                } else showSynth(name);
+                if (page == SOUND_PAGE && draft.part.empty()) runSynth();
             }
             return;
         }
@@ -1084,16 +1137,21 @@ private:
     Canvas board;
     std::vector<Hit> hits;                    // its notes
     std::set<string> synths;                  // known to the sound engine
-    bool picking = false;                     // choosing a module to add
+    int picking = 0;                          // choosing a module to add, on this page of them
+    // The sound of a part that is not made of modules yet. It is shown as if it
+    // were, and only the first change writes it into the code.
+    struct Draft { string part, sound, n; };
+    Draft draft, origin;                      // origin: what the patch was before that
+    string alsoRun;                           // a part to run with the synth
     int knobPage = 0, dragSlot = -1;
     string dragFrom;                          // a wire being pulled from here
     Text hint;
     double hintUntil = 0;
 
-    static constexpr int BOARD = 3, BOARD_ROWS = 29;
+    static constexpr int BOARD = 3, BOARD_ROWS = 28;
     int nameRow() const { return BOARD + BOARD_ROWS; }
 
-    void say(const Text& t) { hint = t; hintUntil = now() + 3; }
+    void say(const Text& t) { hint = t; hintUntil = now() + 4; }
 
     // The name of the synth a block is, or nothing.
     static string synthOf(const Text& t) {
@@ -1126,6 +1184,7 @@ private:
             Patch read = Patch::read(plainLines(blockText(b)));
             if (read.name != patch.name) { hits.clear(); selected.clear(); knobPage = 0; }
             patch = read;
+            draft = {};
         } catch (const Mistake& m) {
             line = b.first;
             col = 0;
@@ -1139,27 +1198,260 @@ private:
         return true;
     }
 
+    // ---- sounds that are not made of modules yet
+
+    // Where the sounds of a part are written: line, and from where to where.
+    struct SoundText { int line; size_t from, to; };
+    std::vector<SoundText> soundTexts(const Block& b) const {
+        std::vector<SoundText> all;
+        for (int i = b.first; i <= b.last; i++) {
+            const string l = plain(lines[i]);
+            const size_t end = Compiler::comment(l), from = l.find_first_not_of(' ');
+            if (from == string::npos || from >= end) continue;
+            const size_t colon = l.find(':');
+            if (i == b.first) { if (colon < end) all.push_back({i, colon + 1, end}); continue; }
+            if (l.compare(from, 6, "sound ") == 0) all.push_back({i, from + 6, end});
+            const size_t inner = l.find(": sound ");
+            if (inner < end) all.push_back({i, inner + 8, end});
+        }
+        return all;
+    }
+
+    // The sounds in such a place, each as from, to, name and sample number.
+    struct Word { size_t from, to; string sound, n; };
+    static std::vector<Word> soundWords(const string& l, size_t from, size_t to) {
+        std::vector<Word> all;
+        for (size_t i = from; i < to;) {
+            if (!isalnum(static_cast<unsigned char>(l[i]))) { i++; continue; }
+            Word w{i, i, "", ""};
+            while (w.to < to && (isalnum(static_cast<unsigned char>(l[w.to])) || l[w.to] == '_')) w.to++;
+            w.sound = l.substr(i, w.to - i);
+            const bool number = w.sound.find_first_not_of("0123456789") == string::npos;
+            if (w.to + 1 < to && l[w.to] == ':' && isdigit(static_cast<unsigned char>(l[w.to + 1]))) {
+                size_t end = w.to + 1;
+                while (end < to && isdigit(static_cast<unsigned char>(l[end]))) end++;
+                w.n = l.substr(w.to + 1, end - w.to - 1);
+                w.to = end;
+            }
+            if (!(number && i > from && strchr("*/!@?(%,.", l[i - 1]))) all.push_back(w);
+            i = w.to;
+        }
+        return all;
+    }
+
+    std::vector<Draft> draftsOf(const Block& b) const {
+        std::vector<Draft> all;
+        const string part = partOf(lines[b.first]);
+        if (part.empty()) return all;
+        Block own;
+        for (const SoundText& s : soundTexts(b))
+            for (const Word& w : soundWords(plain(lines[s.line]), s.from, s.to)) {
+                bool there = !soundExists(w.sound) || findSynth(w.sound, own);
+                for (const Draft& d : all) there = there || (d.sound == w.sound && d.n == w.n);
+                if (!there) all.push_back({part, w.sound, w.n});
+            }
+        return all;
+    }
+
+    std::vector<Draft> drafts() const {
+        std::vector<Draft> all;
+        Block b{0, -1};
+        for (int i = 0; i < int(lines.size()); i = std::max(b.last, i) + 1)
+            if (!blank(lines[i]) && lines[i][0] != U' ' && blockAt(i, b) && b.first == i)
+                for (const Draft& d : draftsOf(b)) all.push_back(d);
+        return all;
+    }
+
+    bool findPart(const string& part, Block& b) const {
+        for (int i = 0; i < int(lines.size()); i++)
+            if (!part.empty() && !lines[i].empty() && lines[i][0] != U' ' && partOf(lines[i]) == part) return blockAt(i, b);
+        return false;
+    }
+
+    // What a line under a part's name sets to one plain number, or nothing.
+    bool plainSetting(int i, size_t indent, string& control, double& number) const {
+        const string l = plain(lines[i]).substr(0, Compiler::comment(plain(lines[i])));
+        std::istringstream in(l);
+        string word, value, more;
+        in >> word >> value >> more;
+        const Atom a(value.empty() ? "?" : value);
+        auto known = CONTROLS.find(word);
+        if (l.find_first_not_of(' ') != indent || !more.empty() || !a.numeric || known == CONTROLS.end()) return false;
+        control = known->second.name;
+        number = a.number;
+        return true;
+    }
+
+    // Filters and spaces that a part sets go into its sound, to be turned there.
+    std::vector<int> movedLines(const Block& b, std::map<string, double>& values) const {
+        static const std::set<string> WHAT = {"cutoff", "resonance", "hcutoff", "room", "size", "delay", "delaytime", "delayfeedback"};
+        std::map<string, std::vector<int>> at;
+        std::set<string> twice;
+        const size_t indent = indentOf(b);
+        for (int i = b.first + 1; i <= b.last; i++) {
+            string control;
+            double v;
+            std::istringstream in(plain(lines[i]));
+            string word;
+            in >> word;
+            auto any = CONTROLS.find(word);
+            if (any == CONTROLS.end() || !WHAT.count(any->second.name)) continue;
+            if (plainSetting(i, indent, control, v) && !at.count(control)) { at[control].push_back(i); values[control] = v; }
+            else twice.insert(any->second.name);        // set in some other way too, so it stays
+        }
+        auto needs = [&](const char* first, std::initializer_list<const char*> with) {
+            bool fine = at.count(first) && !twice.count(first);
+            for (const char* w : with) fine = fine && !twice.count(w);
+            for (const Kind& k : kinds()) for (const Dial& d : k.dials)
+                if (!k.ready && fine && !d.control.empty() && values.count(d.control) && (d.control == first || std::find_if(with.begin(), with.end(), [&](const char* w) { return d.control == w; }) != with.end()))
+                    fine = values[d.control] >= d.low && values[d.control] <= d.high;
+            if (fine) return;
+            values.erase(first);
+            at.erase(first);
+            for (const char* w : with) { values.erase(w); at.erase(w); }
+        };
+        needs("cutoff", {"resonance"});
+        needs("hcutoff", {});
+        needs("room", {"size"});
+        needs("delay", {"delaytime", "delayfeedback"});
+        std::vector<int> all;
+        for (auto& a : at) all.insert(all.end(), a.second.begin(), a.second.end());
+        std::sort(all.begin(), all.end());
+        return all;
+    }
+
+    string freeName(string wanted) const {
+        string name;
+        for (char c : wanted) if (isalnum(static_cast<unsigned char>(c))) name += char(tolower(c));
+        if (name.empty() || isdigit(static_cast<unsigned char>(name[0]))) name = "own" + name;
+        name.resize(std::min<size_t>(name.size(), 17));
+        std::set<string> taken;
+        for (const string& s : synthNames()) taken.insert(s);
+        for (const Draft& d : drafts()) taken.insert(d.sound);     // it would replace those samples
+        if (!taken.count(name)) return name;
+        for (int i = 2;; i++) if (!taken.count(name + std::to_string(i))) return name + std::to_string(i);
+    }
+
+    // Shows what a part plays as modules that sound the same.
+    bool showDraft(const Draft& d) {
+        Block b;
+        if (!findPart(d.part, b)) return false;
+        for (int i = b.first + 1; i <= b.last; i++) {
+            std::istringstream in(plain(lines[i]));
+            string word;
+            in >> word;
+            if (word == "n" || word == "loopat" || word == "unit") {
+                say(decode(d.part) + U" uses " + decode(word) + U", which modules can't do yet");
+                return false;
+            }
+        }
+        const bool synth = SYNTHS.count(d.sound);
+        if (synth && !kindOf(d.sound)) { say(decode(d.sound) + U" can't be opened yet"); return false; }
+        std::map<string, double> v;
+        movedLines(b, v);
+        auto set = [&](const char* word, const char* control) { return v.count(control) ? "    " + string(word) + " " + writeNumber(v[control]) : ""; };
+        std::vector<string> code{"synth " + freeName(draftsOf(b).size() > 1 ? d.part + d.sound + d.n : d.part), (synth ? "  " : "  sample ") + d.sound + (synth ? " 1" : "")};
+        if (!synth && !d.n.empty()) code.push_back("    n " + d.n);
+        if (!synth) code.push_back("    level 1");
+        if (synth && v.count("resonance"))                     // it goes to the synth itself too
+            for (const Dial& dial : kindOf(d.sound)->dials) if (dial.control == "resonance") code.push_back(set("resonance", "resonance"));
+        if (v.count("hcutoff")) { code.push_back("  hpf " + writeNumber(v["hcutoff"])); code.push_back("    res 0"); }
+        if (v.count("cutoff")) {
+            code.push_back("  lpf " + writeNumber(v["cutoff"]));
+            code.push_back("    res " + writeNumber(v.count("resonance") ? v["resonance"] : 0));
+            code.push_back("    slope soft");
+        }
+        if (v.count("room")) { code.push_back("  room " + writeNumber(v["room"])); code.push_back(set("size", "size")); }
+        if (v.count("delay")) {
+            code.push_back("  delay " + writeNumber(v["delay"]));
+            code.push_back(set("time", "delaytime"));
+            code.push_back(set("feedback", "delayfeedback"));
+        }
+        for (const char* l : {"  out .75", "    decay .005", "    sustain 1", "    release .005"}) code.push_back(l);
+        try { patch = Patch::read(code); }
+        catch (const Mistake& m) { say(decode(m.text)); return false; }
+        draft = d;
+        origin = {};
+        hits.clear();
+        selected = patch.modules[0].id;
+        knobPage = 0;
+        return true;
+    }
+
+    // Writes it into the code above its part, which then plays it.
+    void keepDraft() {
+        Block b;
+        const Draft d = draft;
+        draft = {};
+        if (!findPart(d.part, b)) return;
+        for (const SoundText& s : soundTexts(b)) {
+            const std::vector<Word> words = soundWords(plain(lines[s.line]), s.from, s.to);
+            for (size_t i = words.size(); i-- > 0;)
+                if (words[i].sound == d.sound && words[i].n == d.n) lines[s.line].replace(words[i].from, words[i].to - words[i].from, decode(patch.name));
+        }
+        std::map<string, double> values;
+        const std::vector<int> moved = movedLines(b, values);
+        for (size_t i = moved.size(); i-- > 0;) {
+            lines.erase(lines.begin() + moved[i]);
+            if (line >= moved[i] && line > 0) line--;
+        }
+        lines.insert(lines.begin() + b.first, 2, Text());
+        lines[b.first] = U"synth " + decode(patch.name);
+        if (line >= b.first) line += 2;
+        col = std::clamp(col, 0, int(lines[line].size()));
+        origin = d;
+        if (playing.count(d.part)) alsoRun = d.part;
+        say(U"now yours: synth " + decode(patch.name) + U", played by " + decode(d.part));
+    }
+
+    // Says so when a part has its own idea of a knob that is being turned.
+    void warnOfPart(const Dial& d) {
+        if (d.control.empty() || !draft.part.empty()) return;
+        Block b{0, -1};
+        for (int i = 0; i < int(lines.size()); i = std::max(b.last, i) + 1) {
+            if (blank(lines[i]) || lines[i][0] == U' ' || !blockAt(i, b) || b.first != i) continue;
+            bool plays = false;
+            for (const SoundText& s : soundTexts(b)) for (const Word& w : soundWords(plain(lines[s.line]), s.from, s.to)) plays = plays || w.sound == patch.name;
+            for (int k = b.first + 1; plays && k <= b.last; k++) {
+                std::istringstream in(plain(lines[k]));
+                string word;
+                in >> word;
+                auto known = CONTROLS.find(word);
+                if (known != CONTROLS.end() && known->second.name == d.control) {
+                    say(U"the part " + decode(partOf(lines[b.first])) + U" has its own " + decode(word) + U", that one counts");
+                    return;
+                }
+            }
+        }
+    }
+
     // Opens the synth at the cursor, or the one that the part there plays.
     void openSound() {
         wantSound = false;
         if (dirtyKnob) runKnob();
         page = SOUND_PAGE;
-        picking = false;
+        picking = 0;
         hintUntil = 0;
         Block b;
         string name;
+        std::vector<Draft> here;
         if (blockAt(line, b)) {
             name = synthOf(lines[b.first]);
             if (name.empty())
                 try {
-                    for (const string& s : Compiler::compile(plainLines(blockText(b))).sounds) if (findSynth(s, b)) { name = s; break; }
+                    here = draftsOf(b);
+                    Block own;
+                    for (const string& s : Compiler::compile(plainLines(blockText(b))).sounds) if (findSynth(s, own)) { name = s; break; }
                 } catch (const Mistake&) {}
         }
+        if (name.empty() && !here.empty() && showDraft(here[0])) return;
         std::vector<string> all = synthNames();
         if (name.empty() && std::find(all.begin(), all.end(), patch.name) != all.end()) name = patch.name;
         if (name.empty() && !all.empty()) name = all[0];
-        if (name.empty()) patch = Patch{};
-        else showSynth(name);
+        if (!name.empty()) { showSynth(name); return; }
+        patch = Patch{};
+        draft = {};
+        for (const Draft& d : drafts()) if (showDraft(d)) break;
     }
 
     void closeSound() {
@@ -1176,6 +1468,7 @@ private:
 
     // Puts the synth back into the code.
     void writeSynth() {
+        if (!draft.part.empty()) keepDraft();
         Block b;
         if (!findSynth(patch.name, b)) return;
         std::vector<Text> code;
@@ -1192,6 +1485,8 @@ private:
     void runSynth() {
         Block b;
         if (started && findSynth(patch.name, b)) evaluate(blockText(b));
+        if (!alsoRun.empty() && findPart(alsoRun, b)) evaluate(blockText(b));
+        alsoRun.clear();
     }
 
     void changePatch() {                       // after remember()
@@ -1231,7 +1526,11 @@ private:
         if (patch.name.empty()) return;
         bool sampled = false;                  // samples sound as recorded at middle c
         for (const Module& m : patch.modules) sampled = sampled || m.kind->word == "sample";
-        player.strike(patch.name, sampled ? 60 : 48, 0.4);
+        Patch heard = patch;
+        if (!draft.part.empty()) heard.name = "preview0";      // not known by its name yet
+        player.synth(measured(heard));
+        for (const Module& m : patch.modules) if (m.kind->ready && m.dials.size() > 2 && m.kind->dials.back().word != "tune") sampled = true;
+        player.strike(heard.name, sampled ? 60 : 48, 0.4);
     }
 
     bool quiet() const {
@@ -1392,7 +1691,12 @@ private:
         } else if (finger.down && finger.ours) {
             if (std::abs(finger.x - finger.x0) + std::abs(finger.y - finger.y0) > 14 && !finger.moved) {
                 finger.moved = true;
-                if (dragSlot >= 0) { lastEdit = 0; remember('k'); }
+                if (dragSlot >= 0) {
+                    lastEdit = 0;
+                    remember('k');
+                    const Slot s = slots()[size_t(dragSlot)];
+                    if (s.follow < 0) warnOfPart(patch.find(selected)->kind->dials[s.dial]);
+                }
             }
             if (finger.moved && dragSlot >= 0) turnSlot(slots()[size_t(dragSlot)], dragAmount + (finger.x - finger.x0) / 400.0);
         } else if (!finger.down && finger.ours) {
@@ -1418,21 +1722,25 @@ private:
         if (row >= BOARD && row < nameRow()) {
             if (patch.name.empty()) { newSynth(); return; }
             if (picking) {
-                picking = false;
-                int k = choiceAt(boardX(), boardY());
-                if (k >= 0) addModule(choices()[size_t(k)]->word);
+                const std::vector<const Kind*> all = choices();
+                const int k = choiceAt(boardX(), boardY());
+                const bool more = picking == 1 && k == int(all.size());
+                picking = more ? 2 : 0;
+                if (k >= 0 && k < int(all.size())) addModule(all[size_t(k)]->word);
                 return;
             }
             string id = schematic.at(boardX(), boardY());
             if (id == "+") {
                 if (patch.modules.size() >= Patch::MOST) say(U"a sound has at most 16 modules");
-                else picking = true;
+                else picking = 1;
             } else if (!id.empty()) { selected = id; knobPage = 0; }
         } else if (row >= nameRow() && row < knobTop()) {
             for (const Name& n : names())
-                if (column >= n.from - 1 && column <= n.from + int(n.text.size())) {
-                    if (n.synth.empty()) newSynth();
+                if ((row >= nameRow() + 2) == (n.row > 0) && column >= n.from - 1 && column <= n.from + int(n.text.size())) {
+                    if (!n.draft.part.empty()) showDraft(n.draft);
+                    else if (n.synth.empty()) newSynth();
                     else showSynth(n.synth);
+                    picking = 0;
                     return;
                 }
         } else if (row == knobTop() && slots().size() > 8) knobPage = (knobPage + 1) % (int(slots().size() + 7) / 8);
@@ -1454,15 +1762,17 @@ private:
 
     std::vector<const Kind*> choices() const {
         std::vector<const Kind*> all;
-        for (const Kind& k : kinds()) if (k.role != Kind::OUT) all.push_back(&k);
+        for (const Kind& k : kinds()) if (k.role != Kind::OUT && k.ready == (picking == 2)) all.push_back(&k);
         return all;
     }
 
-    static constexpr int PICK_W = 226, PICK_H = 84, PICK_X = 20, PICK_Y = 64, PICK_STEP_X = 266, PICK_STEP_Y = 104;
+    static constexpr int PICK_W = 226, PICK_X = 20, PICK_Y = 64, PICK_STEP_X = 266;
+    int pickStep() const { return picking == 2 ? 60 : 104; }
+    int pickHeight() const { return picking == 2 ? 50 : 84; }
 
     int choiceAt(int x, int y) const {
-        int column = (x - PICK_X) / PICK_STEP_X, row = (y - PICK_Y) / PICK_STEP_Y, k = row * 3 + column;
-        return x < PICK_X || y < PICK_Y || column > 2 || k >= int(choices().size()) ? -1 : k;
+        int column = (x - PICK_X) / PICK_STEP_X, row = (y - PICK_Y) / pickStep(), k = row * 3 + column;
+        return x < PICK_X || y < PICK_Y || column > 2 || k >= int(choices().size()) + (picking == 1) ? -1 : k;
     }
 
     void addModule(const string& word) {
@@ -1476,25 +1786,38 @@ private:
 
     // ---- drawing it
 
-    struct Name { string synth; Text text; int from; };
+    struct Name { string synth; Text text; int from, row; Draft draft; };
 
     // The synths to choose from, as far as they fit, and "+ new".
     std::vector<Name> names() const {
         std::vector<Name> all;
         std::vector<string> known = synthNames();
-        const int end = screen.cols - LEFT - 8;
-        size_t first = 0, here = size_t(std::find(known.begin(), known.end(), patch.name) - known.begin());
-        for (int wide = 0; here < known.size() && first < here; first++) {
-            wide = 0;
-            for (size_t i = first; i <= here; i++) wide += int(known[i].size()) + 3;
-            if (LEFT + wide <= end) break;
+        std::vector<Draft> parts(known.size());
+        size_t first = 0;
+        size_t here = size_t(std::find(known.begin(), known.end(), patch.name) - known.begin());
+        std::map<string, int> sounds;
+        const std::vector<Draft> open = drafts();
+        for (const Draft& d : open) sounds[d.part]++;
+        for (const Draft& d : open) {
+            if (d.part == draft.part && d.sound == draft.sound && d.n == draft.n) here = known.size();
+            known.push_back(sounds[d.part] > 1 ? d.sound + (d.n.empty() ? "" : ":" + d.n) : d.part);
+            parts.push_back(d);
         }
-        int at = LEFT;
-        for (size_t i = first; i < known.size() && at + int(known[i].size()) <= end; i++) {
-            all.push_back({known[i], decode(known[i]), at});
-            at += int(known[i].size()) + 3;
+        // Two rows of them, with the one after this in sight to go on from there.
+        const size_t next = std::min(here + 1, known.empty() ? 0 : known.size() - 1);
+        for (bool seen = known.empty(); ; first++) {
+            all.clear();
+            int at = LEFT, row = 0;
+            for (size_t i = first; i < known.size(); i++) {
+                const int size = int(known[i].size());
+                if (at + size > screen.cols - LEFT - (row ? 0 : 8)) { at = LEFT; if (++row > 1) break; }
+                all.push_back({parts[i].part.empty() ? known[i] : "", decode(known[i]), at, row * 2, parts[i]});
+                at += size + 3;
+                seen = seen || i == next;
+            }
+            if (seen || first >= next) break;
         }
-        all.push_back({"", U"+ new", screen.cols - LEFT - 5});
+        all.push_back({"", U"+ new", screen.cols - LEFT - 5, 0, {}});
         return all;
     }
 
@@ -1523,26 +1846,36 @@ private:
 
         if (now() < hintUntil) screen.text(LEFT, nameRow(), hint.substr(0, size_t(screen.cols - 2 * LEFT)), BRIGHT);
         else for (const Name& n : names()) {
-            bool here = !n.synth.empty() && n.synth == patch.name;
-            screen.text(n.from, nameRow(), n.text, here ? BRIGHT : n.synth.empty() ? AMBER : DIM, here);
+            const bool part = !n.draft.part.empty();
+            const bool here = part ? n.draft.part == draft.part && n.draft.sound == draft.sound && n.draft.n == draft.n
+                                   : draft.part.empty() && !n.synth.empty() && n.synth == patch.name;
+            screen.text(n.from, nameRow() + n.row, n.text, here ? BRIGHT : n.synth.empty() && !part ? AMBER : DIM, here);
         }
         drawSlots(l);
     }
 
     void drawChoices() {
         board.fill(0, 0, board.width, board.height, BACK);
-        screen.text(board, PICK_X, 18, U"add a module", BRIGHT, true);
+        screen.text(board, PICK_X, 18, picking == 2 ? U"add a synth of superdirt" : U"add a module", BRIGHT, true);
         int i = 0;
         for (const Kind* k : choices()) {
-            int x = PICK_X + i % 3 * PICK_STEP_X, y = PICK_Y + i / 3 * PICK_STEP_Y;
+            int x = PICK_X + i % 3 * PICK_STEP_X, y = PICK_Y + i / 3 * pickStep(), h = pickHeight();
             i++;
             const bool gone = k->role == Kind::SPACE && patch.find(k->word);
             const Colour colour = gone ? DIM : k->role == Kind::MOVER ? ORANGE : AMBER;
-            board.frame(x, y, PICK_W, PICK_H, 1, k->role == Kind::MOVER ? EMBER : FAINT);
-            board.corners(x, y, PICK_W, PICK_H, 14, 3, PALETTE[colour]);
-            screen.text(board, x + 14, y + 12, decode(k->word), colour, true);
+            board.frame(x, y, PICK_W, h, 1, k->role == Kind::MOVER ? EMBER : FAINT);
+            board.corners(x, y, PICK_W, h, 14, 3, PALETTE[colour]);
+            const string label = picking == 2 && k->word.size() > 14 ? k->word.substr(0, 14) : k->word;
+            screen.text(board, x + 14, y + (picking == 2 ? 11 : 12), decode(label), colour, true);
+            if (picking == 2) continue;
             const char32_t* role = k->role == Kind::SOURCE ? U"makes sound" : k->role == Kind::MOVER ? U"moves knobs" : k->role == Kind::SPACE ? U"space" : U"shapes sound";
             screen.text(board, x + 14, y + 50, role, DIM);
+        }
+        if (picking == 1) {
+            const int x = PICK_X + i % 3 * PICK_STEP_X, y = PICK_Y + i / 3 * pickStep();
+            board.corners(x, y, PICK_W, pickHeight(), 14, 3, PALETTE[BRIGHT]);
+            screen.text(board, x + 14, y + 12, U"superdirt", BRIGHT, true);
+            screen.text(board, x + 14, y + 50, U"ready synths >", DIM);
         }
     }
 
@@ -1951,7 +2284,7 @@ static int playFile(const char* path, double seconds) {
         try {
             Program p = Compiler::compile(b);
             if (p.tempo > 0) player.tempo(p.tempo);
-            if (p.patch) { player.synth(p.patch); usleep(200000); }
+            if (p.patch) { player.synth(measured(*p.patch)); usleep(200000); }
             if (!p.part.empty()) player.play(p.part, p.pattern, 1);
         } catch (const Mistake& m) {
             fprintf(stderr, "%s: %s\n", b[size_t(m.line)].c_str(), m.text.c_str());

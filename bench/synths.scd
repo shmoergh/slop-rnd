@@ -69,13 +69,37 @@ var sources = (
 		if(buffer.isNil) { Silent.ar } {
 			var from = get.(\begin) * BufFrames.ir(buffer);
 			var rate = BufRateScale.ir(buffer) * pitch.(get, m, x) / 60.midicps;
-			PlayBuf.ar(buffer.numChannels ? 1, buffer, rate, 1, from).asArray.sum
+			PlayBuf.ar(buffer.numChannels ? 1, buffer, rate, 1, from)
 		}
 	}
 );
 
+// A synth of SuperDirt as it is, but without its output, and without the end of
+// it freeing everything. It takes the settings of a part that have no knob here.
+var ready = { |get, m, x|
+	var func = SynthDescLib.at(m[\kind]).def.func, usual = func.def.prototypeFrame ? [];
+	var before = UGen.buildSynthDef.children.size, pan = DirtPan.defaultPanningFunction, sound, added;
+	var semitones = if(m[\dials][\octave].notNil) { (get.(\octave) * 12) + get.(\tune) } { 0 };
+	var given = (out: 0, pan: 0, freq: x[\played] * semitones.midiratio, speed: x[\speed], accelerate: x[\accelerate],
+		sustain: x[\held], cycle: x[\cycle], cps: x[\cps]);
+	var args = (func.def.argNames ? []).collect { |name, i|
+		if(m[\dials][name].notNil) { get.(name) } { given[name] ?? { NamedControl.kr(name, usual[i] ? 0) } }
+	};
+	DirtPan.defaultPanningFunction = { |signals, numChannels, pan, mul| signals * mul };
+	{ SynthDef.wrap(func, nil, args.asArray) }.protect { DirtPan.defaultPanningFunction = pan };
+	added = UGen.buildSynthDef.children.drop(before);
+	added.do { |u| if(u.isKindOf(EnvGen)) { u.inputs[4] = 0 } };
+	added.select { |u| u.class == Out }.do { |u|
+		sound = (sound ? 0) + u.inputs.drop(1).asArray.unbubble;
+		UGen.buildSynthDef.children.remove(u)
+	};
+	sound
+};
+
 var effects = (
-	lpf: { |in, get| MoogFF.ar(in, get.(\lpf).clip(20, 18000), get.(\res) * 3.6) * (1 + (get.(\res) * 1.2)) },
+	lpf: { |in, get, m| if(m[\choices][\slope] == \soft) {
+		RLPF.ar(in, get.(\lpf).clip(20, 18000), get.(\res).linexp(0, 1, 1, 0.001))    // as SuperDirt has it
+	} { MoogFF.ar(in, get.(\lpf).clip(20, 18000), get.(\res) * 3.6) * (1 + (get.(\res) * 1.2)) } },
 	hpf: { |in, get| RHPF.ar(in, get.(\hpf).clip(20, 18000), get.(\res).linexp(0, 1, 1, 0.08)) },
 	bpf: { |in, get| BPF.ar(in, get.(\bpf).clip(20, 18000), get.(\res).linexp(0, 1, 1.5, 0.05)) * get.(\res).linlin(0, 1, 1, 2.5) },
 	drive: { |in, get| var by = get.(\drive); (in * by.linexp(0, 1, 1, 30)).tanh * by.linlin(0, 1, 1, 0.55) },
@@ -112,7 +136,7 @@ var read = { |list|
 
 var build = { |name, modules|
 	SynthDef(name, { |out, pan = 0, freq = 261.6, speed = 1, held = 0.5, cycle = 0, cps = 0.5, accelerate = 0, sustain = 1|
-		var x = (held: held, cycle: cycle, cps: cps, freq: freq * DirtFreqScale.kr(speed, accelerate, sustain));
+		var x = (played: freq, speed: speed, accelerate: accelerate, held: held, cycle: cycle, cps: cps, freq: freq * DirtFreqScale.kr(speed, accelerate, sustain));
 		var moving = (), inputs = (), sound = nil, last;
 		var getter = { |m| { |name| dial.(m, name, moving) } };
 		var at = { |role, kind| role[kind] };
@@ -124,13 +148,16 @@ var build = { |name, modules|
 				var in = sources.at(m[\kind]).(get, m, x) * get.(\level).squared;
 				inputs[m[\into]] = (inputs[m[\into]] ? 0) + in
 			}
+			{ SynthDescLib.at(m[\kind]).notNil and: { effects[m[\kind]].isNil } and: { m[\kind] != \out } } {
+				inputs[m[\into]] = (inputs[m[\into]] ? 0) + (ready.(get, m, x) * get.(\level).squared)
+			}
 			{ effects[m[\kind]].notNil } {
 				sound = [sound, inputs[m[\id]]].reject(_.isNil);
-				sound = if(sound.isEmpty) { nil } { effects.at(m[\kind]).(sound.sum, get) }
+				sound = if(sound.isEmpty) { nil } { effects.at(m[\kind]).(sound.sum, get, m) }
 			}
 			{ m[\kind] == \out } {
 				sound = [sound, inputs[m[\id]], DC.ar(0)].reject(_.isNil).sum;
-				sound = LeakDC.ar(sound).softclip * 1.8 * envelope.(get, held, 2) * get.(\level).squared
+				sound = (LeakDC.ar(sound, 0.9995) / 4).softclip * 7.2 * envelope.(get, held, 2) * get.(\level).squared
 			}
 		};
 		OffsetOut.ar(out, DirtPan.ar(sound, dirt.numChannels, pan))

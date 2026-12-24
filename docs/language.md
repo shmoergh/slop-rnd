@@ -93,6 +93,7 @@ then `room` and `delay`, then `out`.
 | | |
 | --- | --- |
 | `saw` `tri` `sine` `pulse` `super` `fm` `noise` `sample` | Make sound; the value is the level, or the folder for `sample` |
+| `supersaw` `superpiano` and other synths of SuperDirt | Make sound too, with their own knobs |
 | `lpf` `hpf` `bpf` `drive` `fold` `crush` `chorus` | Shape it |
 | `room` `delay` | Put it in a space; one of each |
 | `env` `lfo` `drift` | Move knobs; `lfo 2` takes 2 bars |
@@ -105,6 +106,8 @@ then `room` and `delay`, then `out`.
 - `lpf 900` in a part turns the first knob of the `lpf` in its sound. The same
   goes for `res`, `hpf`, `bpf`, `crush`, `shape` (the `drive`), `begin`, `room`,
   `size`, `delay`, `delaytime`, `delayfeedback`, `attack`, `decay` and `release`.
+- `slope soft` under `lpf` makes it the gentler filter that parts use.
+- A sound made of samples only plays them to their end, unless there is a `length`.
 - A sound of your own wins over a folder of samples with the same name.
 
 ## Settings

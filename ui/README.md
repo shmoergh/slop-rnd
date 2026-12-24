@@ -37,10 +37,18 @@ part you are in, amber is playing, dim is muted or not started.
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or
 the one the part there plays. All changes go into the code right away.
 
+Parts that play samples or a synth of SuperDirt are there too, next to your own
+sounds. Looking at them changes nothing. The first change writes the sound into
+the code as a `synth` with the name of the part, which plays it from then on; one
+undo takes that back. Plain `lpf`, `res`, `hpf`, `room` and `delay` lines of the
+part move into it. Recordings of the synths before and after are within 0.1 dB of
+each other, except `superhex`, which gets 3 dB louder, and those with chance in
+them. Not possible yet: `superfm`, and parts with `n`, `loopat` or `unit`.
+
 | Touch | |
 | --- | --- |
 | Tap a module | Show its knobs |
-| Tap `+ module` | Add one |
+| Tap `+ module` | Add one; the synths of SuperDirt are behind the last one |
 | Drag an orange module onto another one | It moves the main knob there; again to cut the wire |
 | Drag an orange module onto a knob | It moves that knob |
 | Drag a source onto an effect or `out` | Send it there |

@@ -85,6 +85,7 @@ public:
         message += values;
         std::lock_guard<std::mutex> hold(lock);
         std::string& known = built[patch->name];
+        if (known != message) builtAt = now();
         if (known != message) sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
         known = message;
         patches[patch->name] = std::move(patch);
@@ -96,7 +97,7 @@ public:
         Event e;
         e.controls["s"] = Atom(sound);
         e.controls["note"] = Atom(key - 60);
-        double at = now() + 0.03;
+        double at = std::max(now() + 0.03, builtAt + 0.15);      // building takes a moment
         double bar = playing() ? originBar.value() + (at - origin) * speed : 0;
         e.span = {Frac::of(bar), Frac::of(bar) + 1};
         send(e, at, length, speed, int(ORBITS) - 1, patches, struck);
@@ -163,6 +164,7 @@ private:
     Patches patches;
     std::map<std::string, std::string> built;            // what the sound engine was told to build
     std::vector<Hit> struck;
+    double builtAt = 0;
     std::map<std::string, std::string> trouble;
     double origin = 0, speed = 0.5, latest = -1e9;       // speed in bars per second
     Frac originBar, asked;                     // asked: how far notes have been sent
@@ -257,7 +259,9 @@ private:
         auto sound = controls.find("s");
         auto patch = sound == controls.end() ? known.end() : known.find(sound->second.word);
         if (patch != known.end()) {
-            patch->second->prepare(controls, length);
+            std::vector<double> keys;
+            double lowest = pitches(controls, keys) && !keys.empty() ? *std::min_element(keys.begin(), keys.end()) - 60 : 0;
+            patch->second->prepare(controls, length, lowest);
             hit.push_back({patch->first, at, controls["held"].number, e.span.begin.value(), rate});
         }
         std::string types = ",", values;

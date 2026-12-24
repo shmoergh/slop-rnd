@@ -168,7 +168,7 @@ public:
             c.frame(b.x, b.y, b.w, b.h, 1, mover ? EMBER : FAINT);
             c.corners(b.x, b.y, b.w, b.h, 16, 3, PALETTE[colour]);
             std::string title = m.kind->word == "sample" ? m.dials[0].choice : b.id;
-            title.resize(std::min<size_t>(title.size(), 14));
+            title.resize(std::min<size_t>(title.size(), 15));
             write(c, b.x + 10, b.y + 3, title, colour, chosen);
             if (b.h >= 78) picture(c, patch, m, b.x + 14, b.y + 38, b.w - 28, b.h - 50, PALETTE[colour], live, time);
         }
@@ -260,6 +260,13 @@ private:
         } else if (k == "fm") {
             double ratio = m.dials[1].value, depth = now(2) * 4;
             wave([&](double u) { return std::sin(turn(u, 2) * 2 * M_PI + depth * std::sin(u * 2 * ratio * 2 * M_PI + run)); });
+        } else if (m.kind->ready) {                            // a closed box: we don't know what is in it
+            double bend = m.dials.size() > 1 ? now(1) : .5;
+            wave([&](double u) {
+                double t = turn(u, 2) * 2 * M_PI;
+                return (std::sin(t) + std::sin(t * 2 + bend * 3) * .6 + std::sin(t * 5 + bend * 7) * .35) / 1.7;
+            });
+            c.frame(x - 4, y - 4, w + 8, h + 8, 1, FAINT);
         } else if (k == "noise" || k == "sample") {
             int frame = on && k == "noise" ? int(time * 20) : 0;
             double from = k == "sample" ? m.dials[3].value : 0;

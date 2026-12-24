@@ -164,6 +164,15 @@ static void testPatches() {
         same(joined(Patch::read(lines).write()), joined(lines), k.word);
     }
 
+    Patch drum = Patch::read({"synth a", "  sample 909"});
+    drum.seconds["sample"] = 2;
+    Controls hit;
+    drum.prepare(hit, .1, 12);
+    same(show(hit["held"].number), "1", "a sample plays to its end, an octave up in half the time");
+    hit = {{"sustain", Atom(.2)}};
+    drum.prepare(hit, .1);
+    same(show(hit["held"].number), "0.2", "unless there is a length");
+
     same(wrong("synth"), "1.1: a synth needs a name, like: synth hauler", "no name");
     same(wrong("synth a\n  swa .5").substr(0, 36), "2.3: I don't know the module swa. Th", "module");
     same(wrong("synth a\n  saw\n    res .5"), "3.5: saw has no res. It has: octave, tune, detune, into", "dial");
