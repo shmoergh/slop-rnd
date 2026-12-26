@@ -1,0 +1,532 @@
+// The editor: what is on the screen and what it does. The class is here, and
+// its functions are in play.hpp, devices.hpp, code_page.hpp, panel.hpp,
+// sound_page.hpp, scan_page.hpp and intro.hpp.
+
+#pragma once
+
+#include "editor.hpp"
+#include "keyboard.hpp"
+#include "midi.hpp"
+#include "screen.hpp"
+#include "player.hpp"
+#include "scanner.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include <linux/kd.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+// ---------------------------------------------------------------- Knobs
+
+struct Knob {
+    const char32_t* label;
+    std::vector<Text> names;   // the first is used for new code
+    double low, high, preset;
+    bool logarithmic;
+
+    double toAmount(double v) const {
+        double a = logarithmic ? std::log(std::max(v, low) / low) / std::log(high / low) : (v - low) / (high - low);
+        return std::clamp(a, 0.0, 1.0);
+    }
+    double toValue(double a) const {
+        return logarithmic ? low * std::pow(high / low, a) : low + a * (high - low);
+    }
+    Text format(double v) const {
+        char s[32];
+        if (high >= 100) snprintf(s, sizeof s, "%d", v < 100 ? int(std::lround(v)) : int(std::lround(v / 10)) * 10);
+        else {
+            snprintf(s, sizeof s, "%.2f", v);
+            string t = s;
+            while (t.back() == '0') t.pop_back();       // .5 and 1, not 0.50 and 1.00
+            if (t.back() == '.') t.pop_back();
+            if (t.size() > 1 && t[0] == '0') t.erase(0, 1);
+            return decode(t);
+        }
+        return decode(s);
+    }
+};
+
+static const std::vector<Knob> KNOBS = {
+    {U"lpf", {U"lpf", U"cutoff"}, 50, 10000, 2000, true},
+    {U"res", {U"res", U"resonance", U"lpq"}, 0, 0.5, 0, false},
+    {U"room", {U"room"}, 0, 1, 0, false},
+    {U"size", {U"size", U"roomsize"}, 0, 1, 0, false},
+    {U"gain", {U"gain", U"volume", U"vol"}, 0, 1.5, 1, false},
+    {U"pan", {U"pan"}, 0, 1, 0.5, false},
+    {U"speed", {U"speed"}, 0.25, 4, 1, true},
+    {U"delay", {U"delay"}, 0, 0.9, 0, false},
+};
+
+// Where a knob's value sits in the code.
+struct Setting {
+    bool present = false, number = false;
+    int line = 0, from = 0, to = 0;
+    double value = 0;
+};
+
+// ---------------------------------------------------------------- Editor
+
+// The synths of SuperDirt. Every other sound is a folder of samples.
+static const std::set<string> SYNTHS = {
+    "super808", "superchip", "superclap", "supercomparator", "superfm", "superfork", "supergong", "supergrind",
+    "superhammond", "superhat", "superhex", "superhoover", "superkick", "supermandolin", "supernoise", "superpiano",
+    "superprimes", "superpwm", "superreese", "supersaw", "supersiren", "supersnare", "supersquare", "superstatic",
+    "supertron", "supervibe", "superwavemechanics", "superzow", "cyclo", "gabor", "imp", "in", "inr", "pmsin", "psin",
+    "soshats", "soskick", "sossnare", "sostoms"};
+
+static bool soundExists(string name) {
+    static const string folder = string(getenv("HOME")) + "/.local/share/SuperCollider/downloaded-quarks/Dirt-Samples/";
+    return SYNTHS.count(name) || !exists(folder.c_str()) || exists((folder + name).c_str());
+}
+
+// How long a sample is, or 0.
+static double sampleSeconds(const string& name, int n) {
+    static std::map<string, double> known;
+    const auto& files = sampleFiles(name);
+    if (files.empty()) return 0;
+    const string path = sampleFolder() + name + "/" + files[size_t(n) % files.size()];
+    auto it = known.find(path);
+    return it != known.end() ? it->second : known[path] = readWave(path, false).seconds;
+}
+
+static std::shared_ptr<const Patch> measured(Patch p) {
+    for (const Module& m : p.modules)
+        if (m.kind->word == "sample")
+            if (double s = sampleSeconds(m.dials[0].choice, int(m.dials[1].value))) p.seconds[m.id] = s;
+    return std::make_shared<const Patch>(p);
+}
+
+struct Block { int first, last; };   // inclusive line numbers
+
+struct Message { std::vector<Text> lines; bool error; int line = -1; };   // line: of the block, or -1 for its end
+
+static volatile sig_atomic_t quit = 0;
+
+class App : private Editor {
+public:
+    App(string sessionFile, bool playChime) : file(std::move(sessionFile)), chime(playChime) {
+        load();
+        loadSettings();
+        openDevices();
+        std::ifstream(loadTimesFile()) >> loader.expected;
+        loader.expected = std::clamp(loader.expected, 1.0, 60.0);
+        scsynth = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    }
+
+    void run() {
+        double lastFull = 0, lastPoll = 0;
+        while (!quit) {
+            drawn = now();
+            draw();
+            bool full = now() - lastFull > 2;   // repairs anything drawn over us
+            screen.flush(full);
+            if (lastFull == 0) stampFirstPicture();
+            if (full) lastFull = now();
+
+            std::vector<pollfd> fds = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
+            for (const Device& d : devices) fds.push_back({d.fd, POLLIN, 0});
+            double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
+            for (int events = 1; events;) {         // news of notes to come needs no drawing yet
+                double wait = std::max(std::min(until, nextLight()) - now(), 0.0);
+                events = poll(fds.data(), nfds_t(fds.size()), int(std::ceil(wait * 1000)));
+                if (events > 0 && fds[3].revents) { hearLights(); events--; }
+                else if (events <= 0) break;
+                if (events) break;
+                events = now() < std::min(until, nextLight());
+            }
+            if (fds[0].revents & POLLIN) keys();
+            else if (fds[0].revents & (POLLHUP | POLLERR)) break;
+            if (fds[1].revents & POLLIN) touched();
+            for (size_t i = fds.size(); i-- > 4;) if (fds[i].revents) readDevice(i - 4);
+            if (fds[2].revents & POLLIN) audioStatus();
+            if (keysDown.count(0) && now() > keysDown[0].until) letGo(0);
+            if (!started) checkLoading();
+            if (now() - lastPoll > (audioRate ? 1 : 0.25)) {
+                lastPoll = now();
+                everySecond();
+            }
+            if (dirtyKnob && now() - lastKnobRun > 0.04) runKnob();
+        }
+        save();
+    }
+
+private:
+    Screen screen;
+    Player player;
+    string file;
+    bool chime;
+
+    int scroll = 0;
+    int runs = 0;
+    bool started = false;                     // the sound is up
+    std::vector<Text> waiting;                // blocks run before that
+
+    // The sound engine does not report progress while loading, so its bar follows
+    // how long it took last time and only fills up when it is really done.
+    struct { double expected = 6, begun = now(); bool done = false; } loader;
+
+    struct Sent { string part; std::vector<Text> lines; };
+    std::map<int, Sent> sent;                 // the code of recent runs
+    std::vector<Light> lights;
+    double drawn = 0;
+    static constexpr double FLASH = 0.09;
+
+    // The build-up at the start: a line sweeps down and leaves the code behind,
+    // while a panel in place of the knobs draws waves as far as things have
+    // loaded. The waves jump with the first notes, then the knobs take over.
+    static constexpr double SWEEP = 0.8, FOLD = 0.25, KNOBS_IN = 0.7;
+    double introSince = now(), panelSince = now(), knobsSince = 0, foldAt = 1e18, progress = 0;
+    bool intro = true, panel = true;
+    int chimeRun = 0, audioRate = 0;
+    Canvas canvas;
+
+    int pressed = -1;                         // the button to light up
+    double pressedUntil = 0;
+    std::map<Text, Message> messages;         // by the text of their block
+    std::map<string, bool> playing;           // part -> muted
+    double cpu = -1, cpuTime = -10;
+
+    int scsynth = -1, touch = -1;
+    int touchMaxX = 799, touchMaxY = 1279;
+    struct { bool down = false, fresh = false, moved = false, ours = false; int x = 0, y = 0, x0 = 0, y0 = 0; } finger;
+    int fingerScroll = 0, touchedKey = 0, dragKnob = -1;
+    double dragAmount = 0;
+    bool dirtyKnob = false;
+    double lastKnobRun = 0;
+
+    static constexpr int LEFT = 2, CODE = 4, TOP = 4;
+    int knobTop() const { return screen.rows - 11; }
+    int codeBottom() const { return knobTop() - 2; }
+    int buttonTop() const { return screen.rows - 3; }
+    int codeWidth() const { return screen.cols - CODE - 2; }
+
+    struct Visual { int line, from, to; int message; Text text; bool error; };   // line -1: a message row
+    std::vector<Visual> layout;
+
+    // ---- file
+
+    void load();
+    void save();
+    // ---- blocks
+
+    bool blockAt(int at, Block& b) const;
+    Text blockText(const Block& b) const;
+    // The name of the part a block is, or nothing.
+    static string partOf(const Text& t) { return Compiler::partName(plain(t.substr(0, t.find(U'\n')))); }
+
+    size_t indentOf(const Block& b) const;
+    Setting find(const Block& b, const Knob& knob) const;
+    // ---- running code
+
+    void evaluate(const Text& t);
+    void keepSent(const Text& code, const string& part, int run);
+    static void stampFirstPicture();
+    static string loadTimesFile() { return string(getenv("HOME")) + "/logs/load-times"; }
+
+    void checkLoading();
+    void begin();
+    void runBlock(int at);
+    void toggle(int at);
+    void replaceBlock(const Block& b, const Text& t);
+    void playPause();
+    void stopAll();
+
+    // The code of everything that is known to the sound, by part, "synth NAME"
+    // or "tempo". The last one that played for 8 bars is the safe one.
+    struct Version { std::map<string, Text> code; std::map<string, bool> playing; double tempo = 0; };
+    std::map<string, Text> known;
+    Version safe;
+    double since = 0;                         // the bar of the last change
+
+    static string nameOf(const Text& block);
+    void settle();
+    void backToSafety();
+    // ---- lights
+
+    void hearLights();
+    static double flashEnd(const Light& l) { return l.start + std::min(FLASH, (l.end - l.start) / 2); }
+
+    double nextLight() const;
+    bool locate(const Light& l, int& at, int& shift) const;
+    // ---- editing
+
+    using Editor::end;
+    void undo(bool again = false);
+    void skipAnimation();
+    string keyBuffer;
+
+    void keys();
+    size_t key(const string& s);
+    void keyPressed(const KeyPress& k);
+
+    // ---- devices: the touchscreen, keyboards and controllers
+
+    struct Device { int fd; string path; bool midi; KeyReader keys; MidiReader knobs; };
+    std::vector<Device> devices;
+    std::map<string, string> settings;        // "keyboard" -> "de", "midi 21" -> "3"
+    std::set<string> seen;                    // what was looked at in /dev/input
+
+    static string settingsFile() { return string(getenv("HOME")) + "/.config/slop2/settings"; }
+    void loadSettings();
+    void saveSettings();
+    void nextLayout();
+    void openDevices();
+    void readDevice(size_t i);
+    void controlTurned(int control, double place);
+    bool hasKeyboard() const { return std::any_of(devices.begin(), devices.end(), [](const Device& d) { return !d.midi; }); }
+
+    // ---- the panel under the code: a part, the knobs or the keys
+
+    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW } view = PART;
+    int heldKnob = 0;                         // the finger is on it
+
+    // One use of a knob in the code.
+    struct Job { int knob, line; string part, word; KnobText text; };
+    std::vector<Job> jobs(int from = 0, int to = INT32_MAX) const;
+    bool writePlaces(int knob, bool undoable);
+    void takePlaces(int from = 0, int to = INT32_MAX);
+    void turnKnob(int knob, double place);
+
+    struct Down { std::shared_ptr<const Key> key; double until = 1e18; };
+    std::map<int, Down> keysDown;             // by number, 0 for one from a terminal
+    std::map<Text, std::shared_ptr<const Key>> keyCache;
+    std::vector<double> taps;
+    std::map<string, bool> beforeSolo;
+    string soloPart;
+
+    struct KeyJob { std::shared_ptr<const Key> key; int line; };    // no key when it has a mistake
+    std::map<int, KeyJob> programmed();
+    void playKey(int number, bool down, int as = -1);
+    void letGo(int number);
+    void solo(const string& part);
+    void tapTempo();
+    static constexpr int BAR = 11;
+    void drawBar(int c, int row, double amount);
+    void drawPanelTabs();
+    void drawProgrammed();
+
+    // ---- touch
+
+    void openTouch();
+    void touched();
+    void fingerFrame();
+    void press(int button);
+    void turnPage(int to);
+    void tap(int row, int column);
+    void turn(int k, double amount);
+    void runKnob();
+    // ---- once a second
+
+    void everySecond();
+    void audioStatus();
+    // ---- the sound page: one synth as modules and wires
+
+    enum Page { CODE_PAGE, SOUND_PAGE } page = CODE_PAGE;
+    bool wantSound = false;                   // open it when the start is over
+    Patch patch;                              // the synth on the page, empty without one
+    string selected;                          // a module of it
+    Schematic schematic;
+    Canvas board;
+    std::vector<Hit> hits;                    // its notes
+    std::set<string> synths;                  // known to the sound engine
+    int picking = 0;                          // choosing a module to add, on this page of them
+    // The sound of a part that is not made of modules yet. It is shown as if it
+    // were, and only the first change writes it into the code.
+    struct Draft { string part, sound, n; };
+    Draft draft, origin;                      // origin: what the patch was before that
+    string alsoRun;                           // a part to run with the synth
+    int knobPage = 0, dragSlot = -1;
+    string dragFrom;                          // a wire being pulled from here
+    Text hint;
+    double hintUntil = 0;
+
+    static constexpr int BOARD = 3, BOARD_ROWS = 28;
+    int nameRow() const { return BOARD + BOARD_ROWS; }
+
+    void say(const Text& t) { hint = t; hintUntil = now() + 4; }
+
+    static string synthOf(const Text& t);
+    std::vector<string> synthNames() const;
+    bool findSynth(const string& name, Block& b) const;
+    bool showSynth(const string& name);
+    // ---- sounds that are not made of modules yet
+
+    // Where the sounds of a part are written: line, and from where to where.
+    struct SoundText { int line; size_t from, to; };
+    std::vector<SoundText> soundTexts(const Block& b) const;
+    // The sounds in such a place, each as from, to, name and sample number.
+    struct Word { size_t from, to; string sound, n; };
+    static std::vector<Word> soundWords(const string& l, size_t from, size_t to);
+    std::vector<Draft> draftsOf(const Block& b) const;
+    std::vector<Draft> drafts() const;
+    bool findPart(const string& part, Block& b) const;
+    bool plainSetting(int i, size_t indent, string& control, double& number) const;
+    std::vector<int> movedLines(const Block& b, std::map<string, double>& values) const;
+    string freeName(string wanted) const;
+    bool showDraft(const Draft& d);
+    void keepDraft();
+    void warnOfPart(const Dial& d);
+    void openSound();
+    void closeSound();
+    void writeSynth();
+    void runSynth();
+    void changePatch() {                       // after remember()
+        writeSynth();
+        runKnob();
+        if (quiet()) strike();
+    }
+
+    void newSynth();
+    void strike();
+    bool quiet() const;
+    Live live() const;
+    void removeModule();
+    void join(const string& from, const string& to, int dial = -1);
+    // ---- its knobs
+
+    struct Slot { size_t dial; int follow; };  // follow: which of the dial's wires, or -1 for the dial
+
+    std::vector<Slot> slots() const;
+    int slotAt(int row, int column) const;
+    static const std::vector<string>& sampleNames();
+    static const std::vector<string>& choicesOf(const Dial& d) { return d.choices.empty() ? sampleNames() : d.choices; }
+
+    double slotAmount(const Slot& s) const;
+    void turnSlot(const Slot& s, double amount);
+    static string joinLines(const std::vector<string>& all);
+    // ---- touching it
+
+    int boardX() const { return finger.x - screen.ox; }
+    int boardY() const { return finger.y - screen.oy - BOARD * screen.ch; }
+
+    void soundFinger(int row, int column);
+    void soundTap(int row, int column, int slot);
+    // ---- adding a module
+
+    std::vector<const Kind*> choices() const;
+    static constexpr int PICK_W = 226, PICK_X = 20, PICK_Y = 64, PICK_STEP_X = 266;
+    int pickStep() const { return picking == 2 ? 60 : 104; }
+    int pickHeight() const { return picking == 2 ? 50 : 84; }
+
+    int choiceAt(int x, int y) const;
+    void addModule(const string& word);
+    // ---- drawing it
+
+    struct Name { string synth; Text text; int from, row; Draft draft; };
+
+    std::vector<Name> names() const;
+    void drawSound();
+    void drawNames();
+    void drawChoices();
+    void drawSlots(const Live& l);
+    // ---- the scanner: a sample as a landscape
+
+    bool scanning = false;                    // it is open, on the sound page
+    struct Pick { string name; int n = 0; } look;     // the sample to see, not always the one in use
+    std::map<string, Landscape> landscapes;
+    int pieces = 8, picked = -1;
+    struct Heard { double start = -1e9, from = 0, to = 1; } heard;     // the last try
+    double heardAt = 0;
+    Scanner::Zone dragEnd = Scanner::NOTHING;
+    int dragList = -1;                        // 0: the folders, 1: the numbers
+    Pick dragLook;
+
+    const Module* sampleModule() const;
+    static int countOf(const string& name) { return int(sampleFiles(name).size()); }
+
+    bool inUse() const;
+    void lookAtModule();
+    const Landscape& landscape();
+    double pieceFrom() const { return inUse() ? sampleModule()->dials[3].value : 0; }
+    double pieceTo() const { return inUse() ? std::max(sampleModule()->dials[4].value, pieceFrom() + .001) : 1; }
+
+    void tryOut(double from, double to);
+    void tryPiece(int k);
+    string playingPart() const;
+    // ---- steps, which are a line like "slice 8 0 3 ~ 2" in the part
+
+    struct Steps {
+        int line = -1, pieces = 0;
+        std::vector<int> all = std::vector<int>(16, -1);
+        std::vector<std::pair<int, int>> words;                // from and to of each in the line
+        bool byHand = false;                                   // more than steps can show
+    };
+
+    Steps readSteps(const Block& b) const;
+    static Text writeSteps(int pieces, std::vector<int> all);
+    void runPart(const string& part);
+    string newPart(const string& wanted, const string& sound);
+    void setStep(int i);
+    void cutInto(int n);
+    void useLook();
+    // ---- touching it
+
+    void scanFinger(int row, int column);
+    bool unheard = false;                     // passed by without playing
+
+    void tryLook() { unheard = false; tryOut(pieceFrom(), pieceTo()); }
+
+    int indexOf(int list) const;
+    void step(const Pick& from, int list, int by, bool aloud);
+    void scanName(int row, int column);
+    // ---- drawing it
+
+    ScanView scanView();
+    struct Item { Text text; int from, index; };
+
+    std::vector<Item> items(int list) const;
+    void drawScan();
+    // ---- drawing
+
+    void arrange();
+    void draw();
+    void drawHeader();
+    void drawButtons(const string& part);
+    // ---- the build-up
+
+    bool animating() const;
+    static double part(double t, double from, double length) { return std::clamp((t - from) / length, 0.0, 1.0); }
+
+    void sweep();
+    double jump() const;
+    void drawPanel();
+    void drawWaves(int left, int top, int width, int height, double kick);
+    void drawStates(int left, int top, double t);
+    void drawKnobs(const Block* b);
+    void drawTurned();
+};
+
+#include "play.hpp"
+#include "devices.hpp"
+#include "code_page.hpp"
+#include "panel.hpp"
+#include "sound_page.hpp"
+#include "scan_page.hpp"
+#include "intro.hpp"

@@ -11,21 +11,41 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `language.hpp` | Reads the [language](../docs/language.md) and makes patterns of it |
 | `patch.hpp` | Reads, writes and changes the `synth` blocks: modules, knobs and wires |
 | `schematic.hpp` | Draws them |
-| `player.hpp` | Sends the notes to SuperDirt, 120 ms ahead of time, from its own thread |
-| `main.cpp` | The screen, the keys and the touchscreen |
+| `live.hpp` | The eight knobs, and how they reach notes that already sound |
+| `player.hpp` | Sends the notes to SuperDirt, 120 ms ahead of time, from its own thread; pauses, stops |
+| `editor.hpp` | The text: cursor, selection, brackets in pairs, undo |
+| `keyboard.hpp` `midi.hpp` | What keys and controllers send, and the keyboard layouts |
+| `screen.hpp` `text.hpp` | The grid of characters |
+| `sample.hpp` `scanner.hpp` | Reads samples and draws them |
+| `app.hpp` | The editor as a whole; its functions are in the next ones |
+| `play.hpp` | Running code, saving, back to safety |
+| `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
+| `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
+| `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
+| `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 
 A part is a name at the left edge with the lines indented under it. Bright is the
 part you are in, amber is playing, dim is muted or not started.
 
-| Keys | |
-| --- | --- |
-| Ctrl+E or Alt+Enter | Run the part |
-| Ctrl+T | Mute or unmute it |
-| Ctrl+K | Hush everything |
-| Ctrl+Z | Undo |
-| Ctrl+O | Go to the sound page and back |
-| Ctrl+N | Go to the scanner and back |
+| | Keyboard on the Pi | From a terminal |
+| --- | --- | --- |
+| Run the part | Ctrl+Enter | Ctrl+E |
+| Play and pause; plays everything at first | Ctrl+Space | Ctrl+P |
+| Stop at once, back to bar 1 | Ctrl+. | Ctrl+K |
+| Back to safety: the last version that played for 8 bars | Ctrl+Shift+. | Ctrl+R |
+| Mute or unmute the part | Ctrl+M | Ctrl+T |
+| Undo, redo | Ctrl+Z, Ctrl+Shift+Z | Ctrl+Z, Ctrl+Y |
+| Select | Shift with the arrows, Ctrl+A | the same |
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
+| Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
+| Sound page, scanner, and back | Ctrl+O, Ctrl+N | the same |
+
+An opening bracket brings its closing one along, and goes around a selection.
+
+A USB keyboard can be plugged in at any time. Its layout is chosen by tapping
+`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. That and the knobs of MIDI
+controllers are kept in `~/.config/slop2/settings`.
 
 | Touch | |
 | --- | --- |
@@ -33,7 +53,8 @@ part you are in, amber is playing, dim is muted or not started.
 | Tap left of a part | Run it, then mute and unmute it |
 | Drag the code up or down | Scroll |
 | Drag a knob sideways | Change that value in the code, live if it is playing |
-| Tap `run`, `mute`, `hush` or `undo` | Same as the key next to it |
+| Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
+| Tap `part`, `knobs` or `keys` | What the panel under the code shows |
 
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or
 the one the part there plays. All changes go into the code right away.
@@ -59,7 +80,7 @@ them. Not possible yet: `superfm`, and parts with `n`, `loopat` or `unit`.
 | Tap the line above more than 8 knobs | The next ones |
 | Tap a name or `+ new` | Another sound, a new one |
 
-`play` (Ctrl+E) plays one note, `remove` (Ctrl+D) takes the module away. The page
+`try` (Ctrl+E) plays one note, `remove` (Ctrl+D) takes the module away. The page
 takes about 5% of one core while music plays, 8% while turning knobs.
 
 At the start a line sweeps down and leaves the code behind, in under a second.

@@ -87,6 +87,7 @@ struct Atom {
     std::string word;
     double number = 0;
     bool numeric = false;
+    int live = -1;                             // the use of a knob it comes from, see live.hpp
 
     Atom() = default;
     Atom(double v) : number(v), numeric(true) {}

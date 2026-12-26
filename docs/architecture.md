@@ -2,6 +2,8 @@
 
 2026-12-21 · Gábor Hoffer
 
+The first design. Where it differs from [the spec](spec.md), the spec wins.
+
 ## Goal and principles
 
 Build an open-hardware live-coding instrument: a Raspberry Pi 5 with its own music language, with a screen, a keyboard, transport keys and rotary encoders, that boots straight into a custom UI. A commercial version on a Compute Module 5 is a possible later step.
@@ -49,7 +51,7 @@ Every layer is off-the-shelf except the UI shell, the control bridge and the con
 | OS image | Buildroot (prototype: Raspberry Pi OS Lite) | Read-only root, writable `/data`, A/B slots |
 | Kernel | Mainline with PREEMPT_RT | Performance governor; one core isolated for audio |
 | Updates | RAUC or SWUpdate | A/B with automatic rollback |
-| Audio server | JACK (or plain ALSA) | 48 kHz, 256-frame buffer target |
+| Audio server | JACK (or plain ALSA) | 48 kHz, 128-frame buffer |
 | Sound engine | SuperCollider (scsynth) + SuperDirt | Synths and sampler; samples on `/data` |
 | Pattern engine | Own code, C++, part of the UI program | Sends OSC to SuperDirt; see [the language](language.md) |
 | UI shell | Own code: C++ or Rust, SDL2 or LVGL on KMS/DRM | Code editor, eval feedback, parameter pages, scope |
@@ -59,6 +61,8 @@ Every layer is off-the-shelf except the UI shell, the control bridge and the con
 **Sounds of our own:** the UI sends the modules and wires of a sound to `bench/synths.scd`, which builds a SuperCollider synth of them in about 30 ms. Knobs travel with every note, so turning one builds nothing.
 
 **How the UI plays:** the language and the pattern engine are part of the UI program. The player runs in its own thread, so drawing never delays a note.
+
+**Knobs, pause and stop** have a direct way to SuperCollider. [What the sound engine is told](engine.md) lists every message.
 
 **Boot order:** the UI and SuperCollider start in parallel. The editor accepts typing before the sound is ready and plays once it is.
 

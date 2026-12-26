@@ -9,7 +9,18 @@
 
 #include "patch.hpp"
 
+#include <sstream>
+
+// What a line such as "key 3 mute bass" makes F3 do.
+struct Key {
+    int number = 0;                            // 2 to 12
+    std::string action;                        // mute, solo, run, hold, tap, type, play or stop
+    std::string part;                          // the part it is about, or the text to type. Empty for all.
+    Change hold;                               // what happens to the parts while it is held
+};
+
 struct Program {
+    std::shared_ptr<const Key> key;
     std::string part;                          // empty for a tempo or a synth
     std::shared_ptr<const Patch> patch;        // a synth
     double tempo = 0;                          // beats per minute, 0 when not given
@@ -144,7 +155,7 @@ static const std::set<std::string> CHANGES = {
     "fast", "slow", "hurry", "reverse", "rev", "palindrome", "early", "late", "swing", "repeat", "ply", "iter", "drop", "echo", "chop",
     "striate", "slice", "steps", "linger", "shuffle", "scramble", "mask", "loopat", "octave", "transpose", "add"};
 static const std::set<std::string> SOURCES = {"sound", "notes", "note", "chords", "chord", "n", "rhythm", "euclid", "scale", "root"};
-static const std::set<std::string> MOVEMENTS = {"sine", "cosine", "saw", "isaw", "tri", "square", "rand", "drift"};
+static const std::set<std::string> MOVEMENTS = {"sine", "cosine", "saw", "isaw", "tri", "square", "rand", "drift", "knob"};
 
 // How many slips of the finger lie between two words: a wrong, missing, extra
 // or swapped letter.
@@ -238,7 +249,29 @@ private:
         return a.number;
     }
 
+    // knob 1 200 to 4000 at 900
+    Pattern readKnob() {
+        KnobText k;
+        findKnob(s.substr(0, end), k);
+        if (!k.wrong.empty()) fail(k.wrong, k.wrongAt);
+        i = k.to;
+        space();
+        double steps = 0;
+        if (s.compare(i, 6, "steps ") == 0 && i < end) { word(); steps = number("steps"); }
+        const int use = knobs.use(k.knob, k.range), knob = k.knob;
+        const Range range = k.range;
+        Pattern p = withEvents(movement([](double) { return 0; }), [=](Event& e) {
+            e.atom = Atom(range.value(knobs.at(knob)));
+            e.atom.live = use;
+        });
+        p.moving = true;
+        if (steps <= 0) return p;
+        if (steps > 256) throw TooMuch();
+        return sample(fast(Frac::of(steps), pure(Atom(1))), p, [](Event& e, const Event& o) { e.atom = o.atom; });
+    }
+
     Pattern readMovement() {
+        if (s.compare(i, 5, "knob ") == 0 || s.compare(i, end - i, "knob") == 0) return readKnob();
         std::string name = word();
         double low = 0, high = 1, bars = 1, steps = 0;
         for (space(); i < end; space()) {
@@ -447,6 +480,7 @@ public:
             c.out.patch = std::make_shared<const Patch>(Patch::read(code));
             return c.out;
         }
+        if (first < code.size() && code[first].compare(0, 4, "key ") == 0 && partName(code[first]).empty()) return c.key(first);
         for (std::string& l : c.code) c.clean(l);
         return c.program();
     }
@@ -457,7 +491,7 @@ public:
         while (i < line.size() && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z') || line[i] == '_' ||
                                    (i && ((line[i] >= '0' && line[i] <= '9') || line[i] == '-')))) i++;
         std::string name = line.substr(0, i);
-        if (name == "tempo" || name == "synth" || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
+        if (name == "tempo" || name == "synth" || (name == "key" && i + 1 < line.size() && line[i] == ' ' && line[i + 1] != '#') || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
         size_t rest = line.find_first_not_of(' ', i);
         return rest == std::string::npos || line[i] == ':' || line[rest] == '#' ? name : "";
     }
@@ -531,6 +565,53 @@ private:
             n = next;
             for (Line& under : readLines(n, deeper)) out.back().under.push_back(under);
         }
+        return out;
+    }
+
+    // key 3 mute bass
+    Program key(size_t first) {
+        // Far down, so that these lines are never taken for lines of a part.
+        const int DOWN = 1000;
+        const std::string head = code[first].substr(0, code[first].find(" type ") != std::string::npos ? std::string::npos : comment(code[first]));
+        std::istringstream in(head);
+        std::string word, number, action, what, more;
+        in >> word >> number >> action >> what >> more;
+        auto place = [&](const std::string& w) { return w.empty() ? 0 : head.find(w, 4); };
+        Atom n(number);
+        if (!n.numeric || n.number != std::floor(n.number) || n.number < 2 || n.number > 12) fail("there are keys 2 to 12, like: key 3 mute bass", int(first), 4);
+        auto k = std::make_shared<Key>();
+        k->number = int(n.number);
+        k->action = action;
+        k->part = what;
+        static const std::set<std::string> PARTS = {"mute", "solo", "run"}, ALONE = {"play", "stop"};
+        if (action == "type") {
+            const size_t at = head.find(" type ");
+            k->part = at == std::string::npos ? "" : head.substr(at + 6);
+            if (k->part.empty()) fail("say what to type, like: key 3 type [~ cp]*2", int(first), 0);
+        } else if (action == "tap") {
+            if (what != "tempo") fail("tap goes with tempo: key 3 tap tempo", int(first), place(action));
+        } else if (PARTS.count(action)) {
+            if (what.empty()) fail(action + " needs the name of a part, like: key 3 " + action + " bass", int(first), place(action));
+        } else if (action != "hold" && !ALONE.count(action))
+            fail((action.empty() ? "say what this key does" : "a key can't " + action) + std::string(". It can: mute, solo, run, hold, tap tempo, type, play, stop"), int(first), place(action));
+        if (action != "type" && !more.empty()) fail("I don't expect " + more + " here", int(first), place(more));
+        std::vector<std::string> padded(size_t(DOWN), "");
+        for (std::string l : code) { clean(l); padded.push_back(l); }
+        code = padded;
+        size_t at = size_t(DOWN) + first + 1;
+        while (at < code.size() && code[at].empty()) at++;
+        try {
+            if (action != "hold") {
+                if (at < code.size()) fail("only hold takes lines under it", int(at), 0);
+            } else {
+                if (at >= code.size()) fail("say what happens while it is held on the next line, indented", DOWN + int(first), 0);
+                Line l;
+                l.word = "hold";
+                l.under = readLines(at, code[at].find_first_not_of(' '));
+                k->hold = together(l);
+            }
+        } catch (Mistake& m) { m.line -= m.line >= DOWN ? DOWN : 0; throw; }
+        out.key = k;
         return out;
     }
 
@@ -770,6 +851,9 @@ private:
         size_t i = s.find_first_not_of(' ', l.from);
         auto check = [&](const Atom& a) { return c.number ? wantNumber(l.word, a) : ""; };
         std::string name = c.name;
+        KnobText k;
+        if ((name == "cutoff" || name == "hcutoff" || name == "bandf") && findKnob(s.substr(0, l.to), k) && k.wrong.empty() && !k.ranged)
+            fail("say how far, like: " + l.word + " knob " + std::to_string(k.knob) + " 200 to 4000", l.line, k.word);
         // "gain * .8" and "speed + 1" change what is there already.
         if (i < l.to && (s[i] == '*' || (s[i] == '+' && i + 1 < l.to && s[i + 1] == ' '))) {
             bool times = s[i] == '*';

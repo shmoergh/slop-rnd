@@ -1,0 +1,269 @@
+// The panel under the code: the settings of a part, the eight knobs, or the
+// programmed keys. And what those knobs and keys do.
+
+#pragma once
+
+#include "app.hpp"
+
+// ---- knobs
+
+// Every use of a knob in the code.
+inline std::vector<App::Job> App::jobs(int from, int to) const {
+    std::vector<Job> all;
+    string part;
+    for (int i = 0; i <= std::min(to, int(lines.size()) - 1); i++) {
+        const Text& l = lines[i];
+        if (l.empty()) continue;
+        if (l[0] != U' ') { part = partOf(l); if (part.empty()) part = synthOf(l); }
+        if (i < from || part.empty() || l.find(U"knob") == Text::npos) continue;
+        string s = plain(l);
+        s.resize(Compiler::comment(s));
+        KnobText k;
+        if (!findKnob(s, k) || !k.wrong.empty()) continue;
+        const size_t word = s.find_first_not_of(' ');
+        all.push_back({k.knob, i, part, l[0] == U' ' ? s.substr(word, s.find(' ', word) - word) : "sound", k});
+    }
+    return all;
+}
+
+// Writes where a knob is after each of its uses. False when nothing changed.
+inline bool App::writePlaces(int knob, bool undoable) {
+    bool any = false;
+    for (const Job& j : jobs()) {
+        if (j.knob != knob) continue;
+        const string value = writeNumber(j.text.range.value(knobs.at(knob)));
+        if (j.text.placed && writeNumber(j.text.at) == value) continue;
+        if (!any && undoable) remember('k');
+        any = true;
+        changed = now();
+        Block b;
+        if (!blockAt(j.line, b)) continue;
+        const Text before = blockText(b), place = decode(" at " + value);
+        lines[j.line].replace(j.text.from, j.text.to - j.text.from, place);
+        if (line == j.line && col >= int(j.text.to)) col += int(place.size()) - int(j.text.to - j.text.from);
+        else if (line == j.line && col > int(j.text.from)) col = int(j.text.from);
+        // It is still the same code to everyone who keeps it.
+        const Text after = blockText(b);
+        auto m = messages.find(before);
+        if (m != messages.end()) { Message old = m->second; messages.erase(m); messages[after] = old; }
+        auto k = known.find(nameOf(before));
+        if (k != known.end() && k->second == before) k->second = after;
+        std::replace(waiting.begin(), waiting.end(), before, after);
+    }
+    return any;
+}
+
+// The other way: the knobs go where the code says they are.
+inline void App::takePlaces(int from, int to) {
+    std::set<int> done;
+    for (const Job& j : jobs(from, to)) {
+        if (!j.text.placed || done.count(j.knob) || writeNumber(j.text.range.value(knobs.at(j.knob))) == writeNumber(j.text.at)) continue;
+        done.insert(j.knob);
+        knobs.put(j.knob, j.text.range.place(j.text.at));
+        player.turned(j.knob);
+        writePlaces(j.knob, false);
+    }
+}
+
+inline void App::turnKnob(int knob, double place) {
+    knobs.put(knob, place);
+    player.turned(knob);                       // the sound first, then the picture
+    writePlaces(knob, true);
+    if (page == SOUND_PAGE)
+        for (Module& m : patch.modules)
+            for (Position& p : m.dials) if (p.knob == knob) p.value = p.range.value(knobs.at(knob));
+}
+
+// ---- keys
+
+// The keys that have a job, and the line where it is written.
+inline std::map<int, App::KeyJob> App::programmed() {
+    std::map<int, KeyJob> all;
+    if (keyCache.size() > 200) keyCache.clear();
+    Block b;
+    for (int i = 0; i < int(lines.size()); i++) {
+        if (lines[i].compare(0, 4, U"key ") != 0 || !partOf(lines[i]).empty() || !blockAt(i, b)) continue;
+        const Text t = blockText(b);
+        auto it = keyCache.find(t);
+        if (it == keyCache.end()) {
+            std::shared_ptr<const Key> key;
+            try { key = Compiler::compile(plainLines(t)).key; } catch (const Mistake&) {}
+            it = keyCache.emplace(t, key).first;
+        }
+        const int number = it->second ? it->second->number : atoi(plain(lines[i].substr(4)).c_str());
+        all.emplace(number, KeyJob{it->second, i});
+    }
+    return all;
+}
+
+// "as" is where to remember that it is down.
+inline void App::playKey(int number, bool down, int as) {
+    if (as < 0) as = number;
+    if (!down) { letGo(as); return; }
+    const auto all = programmed();
+    auto it = all.find(number);
+    const Text name = decode("F" + std::to_string(number));
+    if (it == all.end()) { say(name + U" has no job yet. Write: " + decode("key " + std::to_string(number)) + U" mute kick"); return; }
+    if (!it->second.key) { runBlock(it->second.line); say(U"there is a mistake in " + decode("key " + std::to_string(number))); return; }
+    const Key& key = *it->second.key;
+    letGo(as);
+    keysDown[as] = {it->second.key, 1e18};
+    Block b;
+    if (!key.part.empty() && key.action != "type" && key.action != "tap" && !findPart(key.part, b)) {
+        say(U"there is no part called " + decode(key.part));
+        return;
+    }
+    if (key.action == "mute") toggle(b.first);
+    else if (key.action == "run") runBlock(b.first);
+    else if (key.action == "solo") solo(key.part);
+    else if (key.action == "hold") player.hold(as, key.hold, key.part);
+    else if (key.action == "tap") tapTempo();
+    else if (key.action == "play") playPause();
+    else if (key.action == "stop") stopAll();
+    else if (key.action == "type" && page == CODE_PAGE) {
+        const Text& l = lines[it->second.line];
+        type(Text(l.substr(l.find(U" type ") + 6)));
+    }
+}
+
+inline void App::letGo(int as) {
+    keysDown.erase(as);
+    player.release(as);
+}
+
+// Only this part, until it is asked for once more.
+inline void App::solo(const string& part) {
+    settle();
+    if (soloPart == part) {
+        for (auto& p : playing) if (beforeSolo.count(p.first)) player.mute(p.first, p.second = beforeSolo[p.first]);
+        soloPart.clear();
+        return;
+    }
+    if (soloPart.empty()) beforeSolo = playing;
+    soloPart = part;
+    if (!playing.count(part)) { Block b; if (findPart(part, b)) runBlock(b.first); }
+    for (auto& p : playing) player.mute(p.first, p.second = p.first != part);
+}
+
+// The third tap sets the tempo, more make it finer. It is written in the code.
+inline void App::tapTempo() {
+    const double t = now();
+    if (!taps.empty() && t - taps.back() > 2) taps.clear();
+    taps.push_back(t);
+    if (taps.size() > 9) taps.erase(taps.begin());
+    if (taps.size() < 3) { say(U"tap on"); return; }
+    const double bpm = std::clamp(std::round(60 * double(taps.size() - 1) / (t - taps.front())), 30.0, 300.0);
+    if (bpm == player.tempo()) return;
+    settle();
+    player.tempo(bpm);
+    remember('t');
+    const Text value = decode(writeNumber(bpm));
+    int at = 0;
+    while (at < int(lines.size()) && lines[at].compare(0, 6, U"tempo ") != 0) at++;
+    if (at < int(lines.size())) {
+        const size_t from = std::min(lines[at].find_first_not_of(U' ', 6), lines[at].size());
+        lines[at].replace(from, std::min(lines[at].find(U' ', from), lines[at].size()) - from, value);
+        if (line == at) col = std::min(col, int(lines[at].size()));
+    } else {
+        at = 0;
+        lines.insert(lines.begin(), {U"tempo " + value, U""});
+        line += 2;
+    }
+    known["tempo"] = lines[at] + U"\n";
+}
+
+// ---- drawing
+
+inline void App::drawPanelTabs() {
+    const Text tabs[] = {U"part", U"knobs", U"keys"};
+    for (int i = 0, at = 36; i < 3; at += int(tabs[i++].size()) + 3) {
+        screen.put(at - 1, knobTop(), U' ', DIM);
+        screen.text(at, knobTop(), tabs[i], i == view ? BRIGHT : DIM, i == view);
+        screen.put(at + int(tabs[i].size()), knobTop(), U' ', DIM);
+    }
+}
+
+inline void App::drawKnobs(const Block* b) {
+    const int top = knobTop();
+    int from = LEFT;
+    const string synth = b ? synthOf(lines[b->first]) : "";
+    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
+    if (name.size() > 30) name.resize(30);
+    if (!name.empty()) {
+        screen.text(LEFT, top, name, BRIGHT, true);
+        from += int(name.size()) + 1;
+    }
+    for (int c = from; c < screen.cols - 2; c++) screen.put(c, top, U'─', DIM);
+    drawPanelTabs();
+    if (view == KNOBS_VIEW) { drawTurned(); return; }
+    if (view == KEYS_VIEW) { drawProgrammed(); return; }
+    if (!synth.empty()) {
+        screen.text(LEFT, top + 3, U"tap here to see its modules", AMBER);
+        return;
+    }
+    for (int i = 0; i < int(KNOBS.size()); i++) {
+        double in = part(drawn, knobsSince + i * 0.04, KNOBS_IN - 0.32);   // they rise one after another
+        if (in == 0) continue;
+        const Knob& knob = KNOBS[i];
+        Setting s = !name.empty() ? find(*b, knob) : Setting{};
+        int c = LEFT + i % 4 * 14, r = top + 2 + i / 4 * 4;
+        screen.text(c, r, knob.label, s.present ? AMBER : DIM);
+        Text value = !s.present ? U"" : s.number ? lines[s.line].substr(s.from, s.to - s.from) : U"…";
+        if (value.size() > 5) value.resize(5);
+        screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
+        drawBar(c, r + 1, s.number ? knob.toAmount(s.value) * in : 0);
+    }
+}
+
+inline void App::drawBar(int c, int row, double amount) {
+    const int filled = int(std::lround(amount * BAR));
+    for (int x = 0; x < BAR; x++) screen.put(c + x, row, x < filled ? U'━' : U'─', x < filled ? BRIGHT : DIM);
+}
+
+inline void App::drawTurned() {
+    const std::vector<Job> all = jobs();
+    const int top = knobTop();
+    if (all.empty()) {
+        screen.text(LEFT, top + 2, U"No knob has a job yet. Write one in a part:", AMBER);
+        screen.text(LEFT + 2, top + 4, U"lpf knob 1 200 to 4000", BRIGHT);
+        return;
+    }
+    for (int k = 1; k <= Knobs::COUNT; k++) {
+        const int c = LEFT + (k - 1) % 4 * 14, r = top + 2 + (k - 1) / 4 * 4;
+        const Job* first = nullptr;
+        int more = -1;
+        for (const Job& j : all) if (j.knob == k) { if (!first) first = &j; more++; }
+        screen.put(c, r, char32_t('0' + k), first ? BRIGHT : DIM, first != nullptr, k == heldKnob);
+        drawBar(c, r + 1, first ? knobs.at(k) : 0);
+        if (!first) continue;
+        const Text value = decode(writeNumber(first->text.range.value(knobs.at(k))));
+        Text word = decode(first->word), part = decode(first->part);
+        word.resize(std::min(word.size(), size_t(BAR - 3) - value.size()));
+        screen.text(c + 2, r, word, AMBER);
+        screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
+        if (more) part = part.substr(0, 8) + decode(" +" + std::to_string(more));
+        screen.text(c, r + 2, part.substr(0, size_t(BAR + 1)), DIM);
+    }
+}
+
+inline void App::drawProgrammed() {
+    const auto all = programmed();
+    for (int i = 0; i < 12; i++) {
+        const int c = LEFT + i % 4 * 14, r = knobTop() + 2 + i / 4 * 2;
+        if (i == 11) {                         // the last place is for the keyboard
+            screen.text(c, r, U"keyboard", hasKeyboard() ? AMBER : DIM);
+            auto it = settings.find("keyboard");
+            screen.text(c + 9, r, decode(it == settings.end() ? "us" : it->second), hasKeyboard() ? BRIGHT : DIM);
+            continue;
+        }
+        auto it = all.find(i + 2);
+        const Text name = decode("F" + std::to_string(i + 2));
+        screen.text(c, r, name, it == all.end() ? DIM : BRIGHT, it != all.end());
+        if (it == all.end()) continue;
+        const Text& l = lines[it->second.line];
+        Text what = l.substr(std::min(l.find_first_not_of(U"0123456789 ", 4), l.size()));
+        const bool down = std::any_of(keysDown.begin(), keysDown.end(), [&](auto& d) { return d.second.key == it->second.key; });
+        what.resize(std::min(what.size(), size_t(12 - name.size())));
+        for (size_t x = 0; x < what.size(); x++) screen.put(c + int(name.size() + 1 + x), r, what[x], it->second.key ? AMBER : DIM, false, down);
+    }
+}

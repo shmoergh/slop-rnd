@@ -122,8 +122,57 @@ SuperDirt has.
 - `gain .8 .5` can be a pattern.
 - `gain * .8` and `speed + 1` change what is there already.
 - `lpf sine 200 to 900 over 8` moves over 8 bars. Movements: `sine` `cosine`
-  `saw` `isaw` `tri` `square` `rand` `drift`.
+  `saw` `isaw` `tri` `square` `rand` `drift`, and `knob`, see below.
 - `notes rand 0 to 7 steps 8` takes 8 values a bar from a movement.
+
+## Knobs
+
+There are eight. A knob moves a value while the music plays:
+
+```
+bass
+  notes 0 ~ 0 3
+  sound supersaw
+  lpf knob 1 200 to 4000
+  room knob 2
+```
+
+- Turn them on the screen, under `knobs`, or with any USB MIDI controller. The
+  first real knob you turn becomes knob 1, the next one knob 2. To choose, keep a
+  finger on a knob on the screen and turn the real one.
+- `200 to 4000` is how far it goes. Without it, from 0 to 1. Ends that are far apart
+  go by ratio, as ears do.
+- Where it was left is written behind it: `lpf knob 1 200 to 4000 at 900`. Change
+  that number and run the part, and the knob goes there.
+- One knob can be in several places, each with its own ends.
+- They work in the modules of a sound too: `lpf knob 1 200 to 4000 follow env .4`.
+- `lpf`, `res`, `hpf`, `bpf`, `gain` and the modules of your sounds move notes that
+  already sound. Everything else changes with the next note.
+
+## Keys
+
+F2 to F12 are yours. Their jobs are part of the piece:
+
+```
+key 2 mute kick
+key 3 solo bass
+key 4 tap tempo
+key 5 hold
+  hurry 2
+key 6 type [~ cp]*2
+```
+
+| | |
+| --- | --- |
+| `mute kick` | Mutes the part and brings it back; starts it when it isn't playing |
+| `solo bass` | Only this part; again for all |
+| `run bass` | Runs it as it is written now |
+| `hold` | The lines under it apply while the key is down; `hold bass` for one part |
+| `tap tempo` | From the third tap on, and writes it into the code |
+| `type [~ cp]*2` | Types that at the cursor |
+| `play` `stop` | Like the buttons on the screen |
+
+They are on the screen too, under `keys`.
 
 ## Changes
 

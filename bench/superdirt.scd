@@ -35,6 +35,7 @@ s.doWhenBooted {
 	stage.("samples loaded");
 	~dirt.start(57120, 0 ! 12);
 	(here +/+ "synths.scd").load;
+	(here +/+ "transport.scd").load;
 	stage.("ready");
 
 	// Bench controls, sent by bench.py.

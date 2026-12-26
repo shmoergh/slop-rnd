@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "live.hpp"
 #include "pattern.hpp"
 
 #include <cstring>
@@ -155,6 +156,8 @@ struct Position {                              // where a dial of a module stand
     double value = 0;
     std::string choice;
     std::vector<Follow> follows;
+    int knob = 0, use = -1;                    // the knob that turns it, or 0
+    Range range;                               // what that knob goes through
     bool written = false;                      // in the code, even when it is the usual value
     std::string comment;
     std::vector<std::string> above;            // comment lines before it
@@ -291,7 +294,7 @@ public:
                 const Position& p = m.dials[i];
                 const Dial& d = m.kind->dials[i];
                 bool usual = d.curve == Dial::CHOICE ? p.choice == d.choices[0] : writeNumber(p.value) == writeNumber(d.preset);
-                if (usual && !p.written && p.follows.empty()) continue;
+                if (usual && !p.written && !p.knob && p.follows.empty()) continue;
                 for (const std::string& c : p.above) out.push_back("    " + c);
                 out.push_back("    " + d.word + " " + value(m, i) + p.comment);
             }
@@ -361,6 +364,8 @@ public:
                 const Dial& d = m.kind->dials[i];
                 if (d.curve == Dial::CHOICE || d.word == "n") continue;
                 double v = m.dials[i].value;
+                int use = m.dials[i].use;
+                if (m.dials[i].knob) v = m.dials[i].range.value(knobs.at(m.dials[i].knob));
                 if (m.kind->word == "sample" && (d.word == "begin" || d.word == "end")) {
                     c[argument(m, i)] = Atom(piece(m, c, d.word == "end"));
                     for (const Follow& f : m.dials[i].follows) c[argument(m, i, f.mover)] = Atom(f.amount);
@@ -371,13 +376,18 @@ public:
                 if (m.is(Kind::OUT) && ownDecay && d.word == "decay") own = c.end();
                 if (own != c.end() && own->second.numeric) {
                     v = own->second.number;
+                    use = own->second.live;
                     if (!m.kind->ready) used.insert(d.control);    // SuperDirt gives those to its effects as well
                 }
                 if (m.is(Kind::SPACE)) { c[d.control] = Atom(v); used.erase(d.control); continue; }
                 if (m.is(Kind::OUT) && d.word == "attack") attack = v;
                 if (m.is(Kind::OUT) && d.word == "decay") decay = v;
                 if (m.is(Kind::OUT) && d.word == "release") release = v;
-                c[argument(m, i)] = Atom(d.toAmount(v));
+                Atom& amount = c[argument(m, i)] = Atom(d.toAmount(v));
+                // From a knob, the sound engine follows it by itself.
+                const bool steady = m.is(Kind::MOVER) || (m.is(Kind::OUT) && i > 0);
+                const int bus = steady ? -1 : knobs.bus(use, Knobs::DIAL, {d.low, d.high}, d.curve == Dial::LOG);
+                if (bus >= 0) amount = Atom("c" + std::to_string(bus));
                 for (const Follow& f : m.dials[i].follows) c[argument(m, i, f.mover)] = Atom(f.amount);
             }
         for (const std::string& u : used) c.erase(u);          // done here, not once more by SuperDirt
@@ -423,6 +433,10 @@ private:
     static std::string value(const Module& m, size_t dial) {
         const Position& p = m.dials[dial];
         std::string out = m.kind->dials[dial].curve == Dial::CHOICE ? p.choice : writeNumber(p.value);
+        if (p.knob) {
+            const bool whole = p.range == Range{} && m.kind->dials[dial].low == 0 && m.kind->dials[dial].high == 1;
+            out = "knob " + std::to_string(p.knob) + (whole ? "" : " " + writeNumber(p.range.low) + " to " + writeNumber(p.range.high)) + " at " + out;
+        }
         for (const Follow& f : p.follows) out += " follow " + f.mover + " " + writeNumber(f.amount);
         return out;
     }
@@ -582,6 +596,7 @@ private:
         const Dial& d = m.kind->dials[dial];
         Position& p = m.dials[dial];
         if (words.size() < 2) fail(d.word + " needs a value after it", n, words[0].at);
+        size_t next = 2;
         if (d.curve == Dial::CHOICE) {
             p.choice = words[1].text;
             size_t colon = p.choice.find(':');
@@ -593,12 +608,27 @@ private:
             }
             if (!d.choices.empty() && std::find(d.choices.begin(), d.choices.end(), p.choice) == d.choices.end())
                 fail(d.word + " can be: " + list(d.choices), n, words[1].at);
+        } else if (words[1].text == "knob") {
+            const std::string line = split(n);
+            KnobText k;
+            findKnob(line, k);
+            if (!k.wrong.empty()) fail(k.wrong, n, k.wrongAt);
+            if (d.word == "n") fail("n can't be turned by a knob", n, words[1].at);
+            if (!k.ranged && (d.low != 0 || d.high != 1))
+                fail("say how far, like: " + d.word + " knob " + std::to_string(k.knob) + " " + writeNumber(d.low) + " to " + writeNumber(d.high), n, words[1].at);
+            for (double end : {k.range.low, k.range.high})
+                if (end < d.low - 1e-9 || end > d.high + 1e-9) fail(d.word + " goes from " + writeNumber(d.low) + " to " + writeNumber(d.high), n, words[1].at);
+            p.knob = k.knob;
+            p.range = k.range;
+            p.use = knobs.use(k.knob, k.range);
+            p.value = k.placed ? k.at : k.range.value(knobs.at(k.knob));
+            next = 3 + (k.ranged ? 3 : 0) + (k.placed ? 2 : 0);
         } else {
             p.value = number(n, 1, d.word);
             if (p.value < d.low - 1e-9 || p.value > d.high + 1e-9)
                 fail(d.word + " goes from " + writeNumber(d.low) + " to " + writeNumber(d.high), n, words[1].at);
         }
-        for (size_t i = 2; i < words.size(); i += 3) {
+        for (size_t i = next; i < words.size(); i += 3) {
             if (words[i].text != "follow") fail("after a value I know only: follow env .5", n, words[i].at);
             if (i + 1 >= words.size()) fail("follow needs a mover, like: follow env .5", n, words[i].at);
             if (!Patch::canFollow(m, dial)) fail(d.word + " can't follow anything", n, words[i].at);

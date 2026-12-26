@@ -2,6 +2,9 @@
 //
 // Expected events are written as "start-end what", with times in bars.
 
+#include "editor.hpp"
+#include "keyboard.hpp"
+#include "midi.hpp"
 #include "player.hpp"
 #include "sample.hpp"
 
@@ -99,7 +102,8 @@ static void testPlayer() {
         if (first.empty()) first.assign(reinterpret_cast<char*>(p) + 20, size_t(n) - 20);
         same(std::to_string(word(16)), std::to_string(n - 20), "size in the bundle");
     }
-    player.hush();
+    std::vector<Light> lights = player.lights();
+    player.stop();
     double worst = 0;                          // three notes at each of the moments
     for (size_t i = 0; i < times.size(); i++) worst = std::max(worst, std::fabs(times[i] - times[0] - double(i / 3) * 0.1));
     between(times.size(), 30, 36, "notes in a second");
@@ -107,10 +111,286 @@ static void testPlayer() {
     same(first.compare(0, 12, std::string("/dirt/play\0\0", 12)) == 0 ? "ok" : "no", "ok", "address");
     same(first.find(std::string("s\0\0\0" "909\0", 8)) != std::string::npos ? "ok" : "no", "ok", "909 is sent as a name");
     same(first.find("note") != std::string::npos ? "ok" : "no", "ok", "note is sent");
-    std::vector<Light> lights = player.lights();
     same(lights.empty() ? "none" : lights[0].part + std::to_string(lights[0].run) + ":" + std::to_string(lights[0].from) + "-" + std::to_string(lights[0].to), "a7:3-6", "light");
     same(player.worst() < -0.05 ? "ok" : std::to_string(player.worst()), "ok", "sent ahead of time");
     close(in);
+}
+
+// A sound engine that keeps the notes it is sent, and forgets those to come
+// when it is told to pause, like the real one.
+static std::string joined(const std::vector<std::string>& lines);
+
+static void testEditor() {
+    // Types into an editor. "|" is the cursor in what comes out, "_" the other end of a selection.
+    auto type = [](const std::string& start, const std::string& keys) {
+        Editor e;
+        e.lines.clear();
+        for (auto& l : split(start)) e.lines.push_back(decode(l));
+        if (e.lines.empty()) e.lines.push_back(U"");
+        e.line = int(e.lines.size()) - 1;
+        e.end();
+        for (char c : keys) switch (c) {
+            case 'L': e.move(0, -1); break;
+            case 'R': e.move(0, 1); break;
+            case 'U': e.move(-1, 0); break;
+            case 'S': e.move(0, -1, true); break;
+            case 'W': e.move(-1, 0, true); break;
+            case 'B': e.backspace(); break;
+            case 'D': e.forwardDelete(); break;
+            case 'Z': e.undo(); break;
+            case 'Y': e.redo(); break;
+            case 'C': e.copy(); break;
+            case 'X': e.cut(); break;
+            case 'V': e.paste(); break;
+            case 'A': e.selectAll(); break;
+            case '\n': e.newline(); break;
+            default: e.insert(char32_t(c));
+        }
+        if (e.selected()) e.lines[size_t(e.anchor.line)].insert(size_t(e.anchor.col), 1, U'_');
+        e.lines[size_t(e.line)].insert(size_t(e.col + (e.selected() && e.anchor.line == e.line && e.anchor.col < e.col)), 1, U'|');
+        std::string s;
+        for (auto& l : e.lines) s += (s.empty() ? "" : "/") + encode(l);
+        return s;
+    };
+    same(type("a: ", "[bd <a"), "a: [bd <a|>]", "brackets come in pairs");
+    same(type("a: ", "[bd <a b>]*2"), "a: [bd <a b>]*2|", "typing the closing ones too");
+    same(type("a: bd", "LL("), "a: (|bd", "no pair right before a word");
+    same(type("a: [[bd]", "L]"), "a: [[bd]|]", "a missing bracket is typed");
+    same(type("a: ", "[(BB"), "a: |", "an empty pair goes at once");
+    same(type("a: bd cp", "SSSSS["), "a: [_bd cp|]", "brackets around a selection");
+    same(type("a: bd cp", "SSx"), "a: bd x|", "typing over a selection");
+    same(type("a: bd", "SSCRRV"), "a: bdbd|", "copy and paste");
+    same(type("a: bd\nb: cp", "UXV"), "a: bd/b: cp|", "cut and paste a line");
+    same(type("a: bd\nb: cp", "WC\n"), "a: bd/  |", "a selection over two lines");
+    same(type("a: bd", " cpZ"), "a: bd|", "undo");
+    same(type("a: bd", " cpZY"), "a: bd cp|", "redo");
+    same(type("a: bd", " cpZxY"), "a: bdx|", "nothing to redo after typing");
+    same(type("a: bd # it", " (hi"), "a: bd # it (hi|", "no pairs in a comment");
+    same(type("a", "\nnote 0\n\nb"), "a/  note 0//b|", "lines of a part");
+    same(type("key 5 hold", "\n"), "key 5 hold/  |", "a line under a key");
+    same(type("a: bd", "LLDD"), "a: |", "delete");
+    same(type("a: bd\nb: cp", "ABx"), "x|", "all of it");
+}
+
+static void testKeyboard() {
+    // "+29" is Ctrl down, "-29" up, a plain number both.
+    auto type = [](const std::string& layout, const std::string& codes) {
+        KeyReader r;
+        r.layout = layout;
+        std::istringstream in(codes);
+        Text out;
+        for (std::string c; in >> c;) {
+            KeyPress k = r.read(atoi(c.c_str() + (c[0] == '+' || c[0] == '-')), c[0] != '-');
+            if (k.ctrl && k.base) (out += U'^') += k.base;
+            else if (k.down && k.sign) out += k.sign;
+            if (c[0] != '+' && c[0] != '-') r.read(atoi(c.c_str()), 0);
+        }
+        return encode(out);
+    };
+    for (auto& l : layouts())
+        for (const Text& t : {l.second.base, l.second.shift, l.second.alt}) same(std::to_string(t.size()), "48", "keys of " + l.first);
+    same(type("us", "30 +42 30 9 10 -42 26 27 43 12"), "aA*([]\\-", "us");
+    same(type("de", "21 44 +100 9 10 86 16 -100 +42 27 -42"), "zy[]|@*", "de");
+    same(type("hu", "41 21 +100 33 34 48 49 51 53 45 -100 +42 7 8 -42 39 40"), "0z[]{};*#/=éá", "hu");
+    same(type("uk", "43 +42 43 4 -42"), "#~£", "uk");
+    same(type("us", "58 30 2 +42 30 -42 58 30"), "A1aa", "caps lock");
+    same(type("de", "+29 21 -29 44"), "^zy", "ctrl goes by the sign on the key");
+    same(type("us", "+42 +54 -42 30 -54 30"), "Aa", "two shifts");
+
+    MidiReader m;
+    std::string turned;
+    for (int b : {0xB0, 21, 127, 0xF8, 22, 0xFE, 0, 0x90, 60, 100, 0xB2, 64, 127, 7, 64, 0xF0, 1, 2, 0xF7, 21, 5})
+        if (m.read(uint8_t(b))) turned += std::to_string(m.control) + ":" + show(m.place) + " ";
+    same(turned, "21:1 22:0 263:0.5039 ", "midi");
+}
+
+struct Engine {
+    struct Note { double at, bar; std::string all; };
+    std::vector<Note> notes;
+    std::vector<std::pair<double, std::string>> orders;
+    std::map<uint32_t, float> buses;
+    double busAt = 0;
+    int in = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in at{};
+
+    Engine() {
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof at;
+        bind(in, reinterpret_cast<sockaddr*>(&at), size);
+        getsockname(in, reinterpret_cast<sockaddr*>(&at), &size);
+        timeval patience{0, 5000};
+        setsockopt(in, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+    }
+    ~Engine() { close(in); }
+    int port() const { return ntohs(at.sin_port); }
+
+    static double clock() {
+        using namespace std::chrono;
+        return duration<double>(system_clock::now().time_since_epoch()).count();
+    }
+
+    void listen(double seconds) {
+        static char p[65536];
+        for (double end = Player::now() + seconds; Player::now() < end;) {
+            ssize_t n = recv(in, p, sizeof p, 0);
+            if (n <= 0) continue;
+            auto word = [&](const char* from) { uint32_t v; memcpy(&v, from, 4); return ntohl(v); };
+            std::string m(p, size_t(n));
+            double when = clock();
+            if (m[0] == '#') { when = double(word(p + 8)) - 2208988800.0 + word(p + 12) / 4294967296.0; m = m.substr(20); }
+            const std::string address = m.c_str();
+            if (address == "/dirt/play") {
+                size_t c = m.find(std::string("cycle\0\0\0", 8));
+                uint32_t raw = word(m.data() + c + 8);
+                float bar;
+                memcpy(&bar, &raw, 4);
+                notes.push_back({when, bar, m});
+            } else if (address == "/c_set") {
+                busAt = Player::now();
+                size_t types = 8, from = types + (strlen(m.c_str() + types) + 4) / 4 * 4;
+                for (; from + 8 <= m.size(); from += 8) {
+                    uint32_t raw = word(m.data() + from + 4);
+                    memcpy(&buses[word(m.data() + from)], &raw, 4);
+                }
+            } else {
+                orders.push_back({when, address});
+                const double t = clock();
+                if (address != "/slop2/go") notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const Note& x) { return x.at > t; }), notes.end());
+            }
+        }
+    }
+};
+
+static void testPause() {
+    Engine engine;
+    Player player(engine.port(), engine.port());
+    player.tempo(240);
+    player.play("a", Compiler::compile({"a: hh*10"}).pattern, 1);
+    engine.listen(0.67);
+    player.pause();
+    engine.listen(0.25);
+    const size_t before = engine.notes.size();
+    const double bar = player.bar();
+    same(std::to_string(player.state()), std::to_string(Player::PAUSED), "paused");
+    same(show(std::fabs(bar - 0.57) < 0.03), "1", "paused where it was");
+    engine.listen(0.2);
+    same(std::to_string(engine.notes.size() - before), "0", "nothing is sent in a pause");
+    same(show(player.bar()), show(bar), "time stands still");
+    player.start();
+    engine.listen(0.6);
+    std::vector<Engine::Note>& n = engine.notes;
+    std::string bars;
+    double off = 0;
+    for (size_t i = 0; i < n.size(); i++) {
+        if (std::fabs(n[i].bar - double(i) * 0.1) > 1e-4) bars += " " + show(n[i].bar);
+        if (i && i != before) off = std::max(off, std::fabs(n[i].at - n[i - 1].at - 0.1));
+    }
+    between(n.size(), 11, 14, "notes around a pause");
+    same(bars, "", "every note plays once");
+    same(off < 0.0005 ? "ok" : show(off), "ok", "even timing after a pause");
+    same(engine.orders.size() == 2 ? engine.orders[0].second + engine.orders[1].second : "", "/slop2/pause/slop2/go", "orders");
+    const double gone = engine.orders[1].first - engine.orders[0].first;
+    same(std::fabs(n[before].at - n[before - 1].at - 0.1 - gone) < 0.001 ? "ok" : show(n[before].at - n[before - 1].at - 0.1 - gone), "ok", "goes on from the same moment");
+
+    player.stop();
+    engine.listen(0.15);
+    n.clear();
+    same(show(player.bar()) + std::to_string(player.state()), "0" + std::to_string(Player::STOPPED), "stopped at the start");
+    player.start();
+    engine.listen(0.12);
+    same(n.empty() ? "none" : show(n[0].bar), "0", "starts from the first bar");
+    player.stop();
+    n.clear();
+    player.play("b", Compiler::compile({"b: cp*4"}).pattern, 2);
+    engine.listen(0.3);
+    bool others = false;
+    for (auto& x : n) others = others || x.all.find("hh") != std::string::npos;
+    same(others ? "yes" : "no", "no", "after a stop only what is run plays");
+
+    // What a key holds
+    auto held = Compiler::compile({"key 5 hold b", "  hurry 4"}).key;
+    player.hold(5, held->hold, held->part);
+    engine.listen(0.2);
+    n.clear();
+    engine.listen(0.5);
+    between(n.size(), 7, 9, "notes while a key is held");
+    player.release(5);
+    engine.listen(0.2);
+    n.clear();
+    engine.listen(0.5);
+    between(n.size(), 1, 3, "notes after that");
+}
+
+static void testKnobs() {
+    auto about = [](const std::string& line) {
+        KnobText k;
+        if (!findKnob(line, k)) return std::string("none");
+        if (!k.wrong.empty()) return std::to_string(k.wrongAt) + ": " + k.wrong;
+        return std::to_string(k.knob) + (k.ranged ? " " + show(k.range.low) + "-" + show(k.range.high) : "") + (k.placed ? " " + show(k.at) : "") + " " + std::to_string(k.from) + "," + std::to_string(k.to);
+    };
+    same(about("  lpf knob 1 200 to 4000 at 900"), "1 200-4000 900 24,31", "a knob");
+    same(about("  room knob 2"), "2 13,13", "a knob from 0 to 1");
+    same(about("  lpf knob 1 200 to 4000 follow env .5"), "1 200-4000 24,24", "a knob in a module");
+    same(about("  lpf 200"), "none", "no knob");
+    same(about("knob"), "none", "a part called knob");
+    same(about("  lpf knob 9"), "11: there are knobs 1 to 8, like: knob 1 200 to 4000", "knob 9");
+    same(about("  lpf knob 1 200"), "13: a knob needs two ends, like: knob 1 200 to 4000", "a knob with one end");
+    same(show(Range{200, 4000}.value(0.5)) + " " + show(Range{0, 10}.value(0.5)) + " " + show(Range{4000, 200}.place(4000)), "894.4 5 0", "where a knob gets to");
+
+    knobs.put(1, 0.5);
+    same(play("a: bd\n  lpf knob 1 200 to 4000", "cutoff"), "0-1:894.4", "a knob in a part");
+    same(play("a: bd\n  room knob 1", "room"), "0-1:0.5", "a knob without ends");
+    same(play("a: bd*2\n  gain knob 1\n  gain * .5", "gain"), "0-0.5:0.25 0.5-1:0.25", "a knob times something");
+    same(play("a: bd\n  lpf knob 1", ""), "line 2.7: say how far, like: lpf knob 1 200 to 4000", "a filter needs ends");
+    same(play("a: bd\n  lpf knob 1 200 too 4000", ""), "line 2.14: a knob needs two ends, like: knob 1 200 to 4000", "too");
+
+    const std::string synth = "synth hauler\n  saw .8\n  lpf knob 1 200 to 4000 at 894 follow env .4\n    res knob 2 at .3\n  env\n  out .8\n";
+    Patch p = Patch::read(split(synth));
+    same(joined(p.write()), synth, "a synth with knobs is written as it was read");
+    Controls c;
+    p.prepare(c, 1, 0);
+    same(c[p.argument(*p.find("lpf"), 0)].word.substr(0, 3), "c16", "a module gets a bus");
+
+    // From turning it until the audio server is told
+    Engine engine;
+    Player player(engine.port(), engine.port());
+    player.tempo(240);
+    player.play("a", Compiler::compile({"a: hh*8", "  lpf knob 3 200 to 4000", "  room knob 3", "  gain knob 3"}).pattern, 1);
+    engine.listen(0.2);
+    size_t at = engine.notes.empty() ? std::string::npos : engine.notes[0].all.find(std::string("cutoff\0\0c16", 11));
+    same(at == std::string::npos ? "no" : "yes", "yes", "a filter gets a bus");
+    same(engine.notes.empty() || engine.notes[0].all.find(std::string("amp\0c16", 7)) == std::string::npos ? "no" : "yes", "yes", "so does the volume");
+    const uint32_t bus = at == std::string::npos ? 0 : uint32_t(atoi(engine.notes[0].all.c_str() + at + 9)) - Knobs::FIRST_BUS + Knobs::SET;
+    same(show(engine.buses.count(bus) ? engine.buses[bus] : -1), "200", "the bus is known before its first note");
+    knobs.put(3, 1);
+    double from = Player::now();
+    player.turned(3);
+    engine.listen(0.02);
+    same(show(engine.buses[bus]), "4000", "a turned knob");
+    same(engine.busAt - from < 0.003 ? "ok" : show(engine.busAt - from), "ok", "it is told right away");
+}
+
+static void testKeys() {
+    auto key = [](const std::string& code) {
+        try {
+            auto k = Compiler::compile(split(code)).key;
+            return k ? std::to_string(k->number) + " " + k->action + "|" + k->part + (k->hold ? "+" : "") : std::string("no key");
+        } catch (const Mistake& m) { return std::to_string(m.line + 1) + "." + std::to_string(m.column + 1) + ": " + m.text; }
+    };
+    same(key("key 3 mute bass"), "3 mute|bass", "key mute");
+    same(key("key 3 mute bass   # quiet"), "3 mute|bass", "key with a comment");
+    same(key("key 4 tap tempo"), "4 tap|tempo", "key tap");
+    same(key("key 6 type [~ cp]*2 c#4"), "6 type|[~ cp]*2 c#4", "key type");
+    same(key("key 5 hold\n  hurry 2"), "5 hold|+", "key hold");
+    same(key("key 5 hold bass\n  lpf 300"), "5 hold|bass+", "key hold a part");
+    same(key("key 5 hold"), "1.1: say what happens while it is held on the next line, indented", "hold nothing");
+    same(key("key 5 hold\n  hury 2"), "2.3: I don't know the word hury. Did you mean hurry?", "a mistake under a key");
+    same(key("key 1 stop"), "1.5: there are keys 2 to 12, like: key 3 mute bass", "key 1 is for help");
+    same(key("key 3 dance"), "1.7: a key can't dance. It can: mute, solo, run, hold, tap tempo, type, play, stop", "key dance");
+    same(key("key 3 mute"), "1.7: mute needs the name of a part, like: key 3 mute bass", "mute nothing");
+    same(key("key: bd"), "no key", "a part called key");
+    same(play("key: bd", "s"), "0-1:bd", "a part called key plays");
 }
 
 static std::string joined(const std::vector<std::string>& lines) {
@@ -212,7 +492,12 @@ static void testPatches() {
 
 int main() {
     testPatches();
+    testEditor();
+    testKeyboard();
     testPlayer();
+    testPause();
+    testKnobs();
+    testKeys();
     // Rhythms
     rhythm("bd", "0-1:bd");
     rhythm("909*4", "0-0.25:909 0.25-0.5:909 0.5-0.75:909 0.75-1:909");

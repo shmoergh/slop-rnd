@@ -54,6 +54,25 @@ peaked at 12.3% SuperCollider CPU, 1028 MB of RAM and 48.8 °C, with no swap or
 throttling. Nobody was typing or turning encoders, so repeat it once the UI and
 control panel exist.
 
+### Knobs, pause and stop
+
+2026-12-26, own engine, WM8960 HAT. A long note is recorded while a simulated
+finger throws a knob from end to end 36 times. The delay is from the finger to the
+sound in the recording, whose clock JACK sets to the moment of output.
+
+| | Middle | Worst |
+| --- | --- | --- |
+| At first | 41 ms | 43 ms |
+| Without SuperDirt's limiters, which look 20 ms ahead | 23 ms | 26.5 ms |
+| **With buffers of 128 frames instead of 256** | **9 ms** | **11 ms** |
+
+A house beat with an extra tune ran for 5 minutes while three knobs were turned all the
+time: no dropouts, 12% of a core for SuperCollider and 3% for the UI. Pausing, going on,
+stopping and starting cause none either. The hour-long run comes with stage 5.
+
+After a pause the beat goes on in its grid, and a stop leaves no echo. Neither
+clicks.
+
 ### Startup
 
 Power-on to sound: **about 19 s** (stopwatch, one cold start), against a target
@@ -71,7 +90,7 @@ the stack from 15.3 s to 8.4 s. RAM after startup fell from 1042 MB to about
 590 MB and grows as samples are used. The dropout results above are from before
 this change, with every sample preloaded (`PRELOAD=1`).
 
-Still to measure: encoder latency, and dropouts with samples loaded on demand.
+Still to measure: the long run with samples loaded on demand and 128 frames.
 
 ## Fast start (2026-12-23)
 

@@ -1,0 +1,410 @@
+// Running code: blocks, parts, the lights of their notes, and saving.
+
+#pragma once
+
+#include "app.hpp"
+
+// ---- file
+
+inline void App::load() {
+    std::ifstream in(file);
+    std::vector<Text> read;
+    string s;
+    while (std::getline(in, s)) read.push_back(decode(s));
+    if (read.empty())
+        for (const char32_t* t : {U"tempo 120", U"", U"kick: bd*4", U"", U"hats: ~ hh ~ hh", U"  gain .8", U"",
+                                  U"tune: arpy*8", U"  notes 0 .. 7", U"  scale c minor", U"  lpf sine 400 to 3000 over 4", U"  room .3"})
+            read.push_back(t);
+    lines = read;
+    takePlaces();
+}
+
+inline void App::save() {
+    if (!changed) return;
+    string temporary = file + ".new";
+    {
+        std::ofstream out(temporary);
+        for (const Text& l : lines) out << encode(l) << '\n';
+        out.flush();
+        if (!out) return;
+    }
+    int fd = open(temporary.c_str(), O_RDONLY);
+    if (fd >= 0) { fsync(fd); close(fd); }
+    if (rename(temporary.c_str(), file.c_str()) == 0) changed = 0;
+}
+
+// ---- blocks
+
+// A part is a line at the left edge with everything indented under it.
+inline bool App::blockAt(int at, Block& b) const {
+    if (at < 0 || at >= int(lines.size()) || lines[at].empty()) return false;
+    while (at > 0 && (blank(lines[at]) || lines[at][0] == U' ')) at--;
+    if (blank(lines[at])) return false;
+    b.first = b.last = at;
+    for (int i = at + 1; i < int(lines.size()) && (blank(lines[i]) || lines[i][0] == U' '); i++)
+        if (!blank(lines[i])) b.last = i;
+    return true;
+}
+
+inline Text App::blockText(const Block& b) const {
+    Text t;
+    for (int i = b.first; i <= b.last; i++) t += lines[i] + U"\n";
+    return t;
+}
+
+// How far the lines right under a part's name are indented.
+inline size_t App::indentOf(const Block& b) const {
+    for (int i = b.first + 1; i <= b.last; i++) if (!blank(lines[i])) return lines[i].find_first_not_of(U' ');
+    return 2;
+}
+
+inline Setting App::find(const Block& b, const Knob& knob) const {
+    const size_t indent = indentOf(b);
+    for (int i = b.first + 1; i <= b.last; i++) {
+        const Text l = lines[i].substr(0, Compiler::comment(plain(lines[i])));
+        if (blank(l) || l.find_first_not_of(U' ') != indent) continue;
+        size_t to = std::min(l.find(U' ', indent), l.size());
+        if (std::find(knob.names.begin(), knob.names.end(), l.substr(indent, to - indent)) == knob.names.end()) continue;
+        Setting s;
+        s.present = true;
+        s.line = i;
+        size_t value = l.find_first_not_of(U' ', to), end = l.find_last_not_of(U' ') + 1;
+        if (value == Text::npos) return s;
+        Atom a(plain(l.substr(value, end - value)));
+        s.number = a.numeric;
+        s.value = a.number;
+        s.from = int(value);
+        s.to = int(end);
+        return s;
+    }
+    return {};
+}
+
+// ---- running code
+
+// Reads a block and plays it. When something is wrong with it, what was
+// playing before goes on.
+inline void App::evaluate(const Text& t) {
+    messages.erase(t);
+    if (messages.size() > 200) messages.clear();
+    Message m{{}, true};
+    try {
+        Program p = Compiler::compile(plainLines(t));
+        settle();
+        if (p.tempo > 0) player.tempo(p.tempo);
+        if (p.key) { say(decode("F" + std::to_string(p.key->number)) + U" is ready"); return; }
+        if (p.patch) {
+            player.synth(measured(*p.patch));
+            synths.insert(p.patch->name);
+            known[nameOf(t)] = t;
+            since = player.bar();
+            for (const Module& s : p.patch->modules)
+                if (s.kind->word == "sample" && !soundExists(s.dials[0].choice)) m.lines.push_back(U"there is no sound called " + decode(s.dials[0].choice));
+            if (!m.lines.empty()) messages[t] = m;
+            return;
+        }
+        if (p.part.empty()) { known[nameOf(t)] = t; since = player.bar(); return; }
+        Block own;                        // synths it plays that were never run
+        for (const string& s : p.sounds) if (!synths.count(s) && findSynth(s, own)) evaluate(blockText(own));
+        keepSent(t, p.part, ++runs);
+        if (player.state() == Player::STOPPED) playing.clear();        // it does the same
+        player.play(p.part, p.pattern, runs);
+        known[p.part] = t;
+        since = player.bar();
+        playing.emplace(p.part, false);
+        Text missing;
+        for (const string& s : p.sounds)
+            if (!synths.count(s) && !soundExists(s)) missing += (missing.empty() ? U"" : U", ") + decode(s);
+        if (!missing.empty()) m.lines.push_back(U"there is no sound called " + missing);
+    } catch (const Mistake& e) {
+        m.lines.push_back(decode(e.text));
+        m.line = e.line;
+    } catch (const TooMuch& e) {
+        m.lines.push_back(decode(e.what()));
+    }
+    if (m.lines.empty()) return;
+    messages[t] = m;
+    Block b;
+    if (blockAt(line, b) && blockText(b) == t) follow = true;
+}
+
+// Notes still to come can be from a slightly older version of the code.
+inline void App::keepSent(const Text& code, const string& part, int run) {
+    int seen = 0;
+    for (auto it = sent.end(); it != sent.begin();)
+        if ((--it)->second.part == part && ++seen >= 12) it = sent.erase(it);
+    Sent s{part, {}};
+    for (size_t at = 0; at < code.size();) {
+        size_t end = std::min(code.find(U'\n', at), code.size());
+        s.lines.push_back(code.substr(at, end - at));
+        at = end + 1;
+    }
+    sent[run] = s;
+}
+
+// Seconds since the kernel started, for the startup log.
+inline void App::stampFirstPicture() {
+    std::ifstream in("/proc/uptime");
+    string uptime;
+    in >> uptime;
+    std::ofstream("/tmp/slop2-screen") << uptime << '\n';
+}
+
+inline void App::checkLoading() {
+    if (!exists("/tmp/superdirt-ready")) return;
+    loader.done = true;
+    loader.expected = now() - loader.begun;
+    double uptime = 0;
+    std::ifstream("/proc/uptime") >> uptime;
+    if (uptime < 60)   // only a power-on is typical, later starts are much faster
+        std::ofstream(loadTimesFile()) << loader.expected << '\n';
+    begin();
+}
+
+inline void App::begin() {
+    started = true;
+    std::vector<Text> blocks;
+    blocks.swap(waiting);
+    foldAt = now() + 0.6;
+    if (chime && blocks.empty()) {
+        chimeRun = ++runs;
+        player.play("chime", Compiler::compile({"chime: arpy:0 arpy:2 arpy:4", "  gain .9"}).pattern, chimeRun, true);
+        foldAt = now() + 2.5;             // moved when the notes are known
+    }
+    Block b;                              // the tempo and the synths count from the start
+    for (int i = 0; i < int(lines.size()); i++)
+        if ((lines[i].compare(0, 5, U"tempo") == 0 || lines[i].compare(0, 6, U"synth ") == 0) && blockAt(i, b) && partOf(blockText(b)).empty())
+            evaluate(blockText(b));
+    for (const Text& t : blocks) evaluate(t);
+    std::ofstream("/tmp/slop2-ready") << "ready\n";
+}
+
+inline void App::runBlock(int at) {
+    Block b;
+    if (!blockAt(at, b)) return;
+    takePlaces(b.first, b.last);
+    Text t = blockText(b);
+    if (!started) {
+        if (std::find(waiting.begin(), waiting.end(), t) == waiting.end()) waiting.push_back(t);
+        messages[t] = {{U"runs when the sound is ready"}, false};
+        return;
+    }
+    evaluate(t);
+}
+
+inline void App::toggle(int at) {
+    Block b;
+    if (!blockAt(at, b)) return;
+    auto queued = std::find(waiting.begin(), waiting.end(), blockText(b));
+    if (queued != waiting.end()) {
+        messages.erase(*queued);
+        waiting.erase(queued);
+        return;
+    }
+    string part = partOf(blockText(b));
+    auto it = playing.find(part);
+    if (part.empty() || it == playing.end() || player.state() == Player::STOPPED) { runBlock(at); return; }
+    settle();
+    since = player.bar();
+    it->second = !it->second;
+    player.mute(part, it->second);
+}
+
+inline void App::stopAll() {
+    settle();
+    dirtyKnob = false;
+    for (const Text& t : waiting) messages.erase(t);
+    waiting.clear();
+    player.stop();
+    lights.clear();
+    hits.clear();
+    since = 0;
+}
+
+// Pauses, goes on, or plays the whole piece when nothing was run yet.
+inline void App::playPause() {
+    if (!started) { say(U"the sound is still starting"); return; }
+    const Player::State state = playing.empty() ? Player::SILENT : player.state();
+    if (state == Player::PLAYING) {
+        player.pause();
+        lights.clear();
+        hits.clear();
+    } else if (state != Player::SILENT) player.start();
+    else {
+        takePlaces();
+        std::vector<Text> all;
+        Block b;
+        for (int i = 0; i < int(lines.size()); i++)
+            if (blockAt(i, b) && b.first == i && nameOf(lines[i]).compare(0, 4, "key ") != 0) all.push_back(blockText(b));
+        for (const Text& t : all) if (partOf(t).empty()) evaluate(t);
+        for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
+        if (playing.empty()) say(U"there is no part to play yet");
+    }
+}
+
+// ---- back to safety
+
+// "kick", "synth hauler", "key 3" or "tempo"
+inline string App::nameOf(const Text& block) {
+    const string part = partOf(block);
+    if (!part.empty()) return part;
+    std::istringstream in(plain(block.substr(0, block.find(U'\n'))));
+    string word, second;
+    in >> word >> second;
+    return word == "tempo" ? word : word + " " + second;
+}
+
+// Call before a change, and now and then: remembers what has played long enough.
+inline void App::settle() {
+    if (playing.empty() || player.state() != Player::PLAYING || player.bar() - since < 8) return;
+    safe = {known, playing, player.tempo()};
+    for (auto it = safe.code.begin(); it != safe.code.end();)          // only what sounds, and what it needs
+        it = it->first == "tempo" || it->first.compare(0, 6, "synth ") == 0 || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
+}
+
+inline void App::replaceBlock(const Block& b, const Text& t) {
+    std::vector<Text> code;
+    for (size_t at = 0; at < t.size(); at = t.find(U'\n', at) + 1) code.push_back(t.substr(at, t.find(U'\n', at) - at));
+    lines.erase(lines.begin() + b.first, lines.begin() + b.last + 1);
+    lines.insert(lines.begin() + b.first, code.begin(), code.end());
+    if (line > b.last) line += int(code.size()) - (b.last - b.first + 1);
+    else if (line > b.first) line = std::min(line, b.first + int(code.size()) - 1);
+    col = std::clamp(col, 0, int(lines[line].size()));
+}
+
+inline void App::backToSafety() {
+    settle();
+    if (safe.playing.empty()) { say(U"nothing has played for 8 bars yet"); return; }
+    const Version back = safe;
+    remember('x');
+    dirtyKnob = false;
+    while (!keysDown.empty()) letGo(keysDown.begin()->first);
+    soloPart.clear();
+    for (auto& code : back.code) {
+        bool found = false;
+        Block b;
+        for (int i = 0; i < int(lines.size()) && !found; i++) {
+            if (blank(lines[i]) || lines[i][0] == U' ' || nameOf(lines[i]) != code.first || !blockAt(i, b)) continue;
+            found = true;
+            if (blockText(b) != code.second) replaceBlock(b, code.second);
+        }
+        if (found) continue;
+        if (!blank(lines.back())) lines.push_back(U"");
+        const int at = int(lines.size());
+        lines.push_back(U"");
+        replaceBlock({at, at}, code.second);
+    }
+    anchor.line = -1;
+    takePlaces();
+    for (auto it = playing.begin(); it != playing.end();)
+        if (back.playing.count(it->first)) ++it;
+        else { player.drop(it->first); it = playing.erase(it); }
+    player.tempo(back.tempo);
+    std::vector<Text> all;                     // as they are now, with their knobs in place
+    Block b;
+    for (int i = 0; i < int(lines.size()); i++)
+        if (blockAt(i, b) && b.first == i && back.code.count(nameOf(lines[i]))) all.push_back(blockText(b));
+    for (const Text& t : all) if (partOf(t).empty()) evaluate(t);
+    for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
+    for (auto& p : back.playing) { playing[p.first] = p.second; player.mute(p.first, p.second); }
+    since = player.bar();
+    if (page == SOUND_PAGE) { page = CODE_PAGE; screen.uncover(); }
+    say(U"back to what played before");
+}
+
+// ---- lights
+
+inline void App::hearLights() {
+    for (const Light& light : player.lights()) {
+        if (light.run == chimeRun && panel) foldAt = light.start + 0.4;
+        if (lights.size() < 2000) lights.push_back(light);
+        if (page == SOUND_PAGE && !draft.part.empty() && light.part == draft.part && hits.size() < 1000)
+            hits.push_back({patch.name, light.start, light.end - light.start, 0, player.tempo() / 240});
+    }
+    for (const Hit& h : player.hits()) if ((h.synth == patch.name || (h.synth == "preview0" && !draft.part.empty())) && hits.size() < 1000) hits.push_back(h);
+    for (auto& bad : player.troubles()) {
+        playing.erase(bad.first);
+        since = player.bar();
+        Block b;
+        for (int i = 0; i < int(lines.size()); i++)
+            if (blockAt(i, b) && b.first == i && partOf(lines[i]) == bad.first) messages[blockText(b)] = {{decode(bad.second)}, true};
+    }
+    double t = now();
+    lights.erase(std::remove_if(lights.begin(), lights.end(), [&](const Light& l) { return l.end < t - 0.1; }), lights.end());
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const Hit& h) { return h.start + h.length < t - 2; }), hits.end());
+}
+
+// When the picture next has to change.
+inline double App::nextLight() const {
+    double next = 1e18;
+    for (const Light& l : lights)
+        for (double t : {l.start, flashEnd(l), l.end})
+            if (t > drawn) next = std::min(next, t);
+    if (page == SOUND_PAGE) for (const Hit& h : hits) if (h.start > drawn) next = std::min(next, h.start);
+    return next;
+}
+
+// Finds a playing note in the code as it is now, which may have been edited
+// since it was run. Without a match there is no light.
+inline bool App::locate(const Light& l, int& at, int& shift) const {
+    auto it = sent.find(l.run);
+    if (it == sent.end() || l.line >= int(it->second.lines.size())) return false;
+    const Text& old = it->second.lines[l.line];
+    if (l.to > int(old.size()) || l.from >= l.to) return false;
+    Block b;
+    for (int first = 0; first < int(lines.size()); first = b.last + 1) {
+        if (!blockAt(first, b) || b.last < first) { b.last = first; continue; }
+        if (partOf(lines[first]) != it->second.part) continue;
+        if (first + l.line <= b.last) {
+            at = first + l.line;
+            const Text& line = lines[at];
+            shift = 0;
+            if (line.compare(0, l.to, old, 0, l.to) == 0) return true;
+            size_t rest = old.size() - l.from;                      // changed further left
+            shift = int(line.size()) - int(old.size());
+            if (line.size() >= rest && line.compare(line.size() - rest, rest, old, l.from, rest) == 0) return true;
+        }
+        shift = 0;
+        for (at = first; at <= b.last; at++) if (lines[at] == old) return true;
+    }
+    return false;
+}
+
+// ---- once a second
+
+inline void App::everySecond() {
+    if (changed && now() - changed > 1) save();
+    settle();
+    openDevices();
+    if (started) player.turned();             // in case the sound engine has started again
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(57110);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sendto(scsynth, "/status\0,\0\0\0", 12, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
+}
+
+// "/status.reply" ,iiiiiffdd: the first float is the average CPU load.
+inline void App::audioStatus() {
+    uint8_t p[256];
+    ssize_t n;
+    while ((n = recv(scsynth, p, sizeof p, 0)) > 0) {
+        if (n < 52 || memcmp(p, "/status.reply", 13) != 0) continue;
+        size_t at = 16;
+        at += (strnlen(reinterpret_cast<char*>(p) + at, 32) + 4) & ~size_t(3);
+        at += 5 * 4;
+        if (at + 4 > size_t(n)) continue;
+        uint32_t raw;
+        memcpy(&raw, p + at, 4);
+        raw = ntohl(raw);
+        float load;
+        memcpy(&load, &raw, 4);
+        cpu = load;
+        cpuTime = now();
+        uint64_t bits = 0;                                  // the first double: the sample rate
+        for (size_t i = at + 8; i < at + 16 && i < size_t(n); i++) bits = bits << 8 | p[i];
+        double rate;
+        memcpy(&rate, &bits, 8);
+        if (rate > 1000 && rate < 1e6) audioRate = int(rate);
+    }
+}

@@ -6,7 +6,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 dev=${1:-dummy}
-rate=${RATE:-48000} frames=${FRAMES:-256}
+rate=${RATE:-48000} frames=${FRAMES:-128}
 mkdir -p "$HOME/logs"
 
 if pgrep -x jackd >/dev/null; then

@@ -7,6 +7,7 @@
 
 #include "language.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
@@ -31,12 +32,16 @@ struct Light {
 class Player {
 public:
     static constexpr double AHEAD = 0.12, STEP = 0.03, ORBITS = 12;
+    static constexpr double FREEZE = 0.02, THAW = 0.06;      // how long the sound engine gets to pause and go on
+    enum State { SILENT, PLAYING, PAUSED, STOPPED };         // stopped: the parts wait to start again
 
-    explicit Player(int port = 57120) {
+    explicit Player(int port = 57120, int enginePort = 57110) {
         out = socket(AF_INET, SOCK_DGRAM, 0);
         to.sin_family = AF_INET;
         to.sin_port = htons(uint16_t(port));
         to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        engine = to;
+        engine.sin_port = htons(uint16_t(enginePort));
         if (pipe(news) == 0) for (int fd : news) fcntl(fd, F_SETFL, O_NONBLOCK);
         thread = std::thread([this] { loop(); });
     }
@@ -51,6 +56,8 @@ public:
 
     void play(const std::string& name, const Pattern& pattern, int run, bool once = false) {
         std::lock_guard<std::mutex> hold(lock);
+        if (halted == STOPPED) parts.clear();  // the others only come back with start()
+        if (halted == PAUSED) goOn();
         if (!playing()) restart();
         Part& p = parts[name];
         if (p.orbit < 0) p.orbit = freeOrbit();
@@ -66,9 +73,70 @@ public:
         if (it != parts.end()) it->second.muted = on;
     }
 
-    void hush() {
+    void drop(const std::string& name) {
         std::lock_guard<std::mutex> hold(lock);
-        parts.clear();
+        parts.erase(name);
+    }
+
+    State state() const {
+        std::lock_guard<std::mutex> hold(lock);
+        return parts.empty() ? SILENT : halted;
+    }
+
+    // Time stands still. The sound engine forgets the notes it was sent ahead
+    // and freezes those that sound, so start() can go on from the same moment.
+    void pause() {
+        std::lock_guard<std::mutex> hold(lock);
+        if (!playing() || halted != PLAYING) return;
+        const double t = now();
+        frozenAt = barAt(t + FREEZE);
+        asked = std::min(asked, std::max(barAt(t + 0.004), originBar));
+        halted = PAUSED;
+        forget();
+        order("/slop2/pause", t + FREEZE);
+    }
+
+    // Silence at once, and back to the first bar.
+    void stop() {
+        std::lock_guard<std::mutex> hold(lock);
+        for (auto it = parts.begin(); it != parts.end();) it = it->second.last != INT64_MAX ? parts.erase(it) : std::next(it);
+        halted = STOPPED;
+        originBar = asked = 0;
+        holds.clear();
+        forget();
+        order("/slop2/stop", 0);
+    }
+
+    // Goes on after pause() or stop().
+    void start() {
+        std::lock_guard<std::mutex> hold(lock);
+        if (halted == PAUSED) goOn();
+        else if (halted == STOPPED && playing()) restart();
+        wake.notify_all();
+    }
+
+    // Changes what a part plays, or all parts without a name, until release().
+    void hold(int key, const Change& change, const std::string& part) {
+        std::lock_guard<std::mutex> guard(lock);
+        holds[key] = {change, part};
+    }
+    void release(int key) {
+        std::lock_guard<std::mutex> hold(lock);
+        holds.erase(key);
+    }
+
+    // Where the music is, in bars.
+    double bar() const {
+        std::lock_guard<std::mutex> hold(lock);
+        if (parts.empty() || halted == STOPPED) return 0;
+        return halted == PAUSED ? frozenAt.value() : std::max(0.0, originBar.value() + (now() - origin) * speed);
+    }
+
+    // Tells the sound engine at once where a knob is, or every knob. This does
+    // not wait for the next note.
+    void turned(int knob = 0) const {
+        std::lock_guard<std::mutex> hold(busLock);
+        tell(knobs.of(knob));
     }
 
     // Makes a synth known. The sound engine only builds it when it is new to it.
@@ -99,7 +167,7 @@ public:
         e.controls["s"] = Atom(sound);
         e.controls["note"] = Atom(key - 60);
         double at = std::max(now() + 0.03, builtAt + 0.15);      // building takes a moment
-        double bar = playing() ? originBar.value() + (at - origin) * speed : 0;
+        double bar = playing() && halted == PLAYING ? originBar.value() + (at - origin) * speed : 0;
         e.span = {Frac::of(bar), Frac::of(bar) + 1};
         send(e, at, length, speed, int(ORBITS) - 1, patches, struck);
         ssize_t ignored = write(news[1], "x", 1);
@@ -116,8 +184,10 @@ public:
     // Beats per minute, four beats to a bar.
     void tempo(double bpm) {
         std::lock_guard<std::mutex> hold(lock);
-        origin = timeOf(asked);
-        originBar = asked;
+        if (halted == PLAYING) {
+            origin = timeOf(asked);
+            originBar = asked;
+        }
         speed = bpm / 240;
     }
     double tempo() const {
@@ -157,9 +227,13 @@ public:
 private:
     struct Part { Pattern pattern; int run = 0, orbit = -1; bool muted = false; int64_t last = INT64_MAX; };
 
-    mutable std::mutex lock;
+    struct Hold { Change change; std::string part; };
+
+    mutable std::mutex lock, busLock;
     std::condition_variable wake;
     std::map<std::string, Part> parts;
+    std::map<int, Hold> holds;                 // by the key that is down
+    State halted = PLAYING;                    // PLAYING, PAUSED or STOPPED
     std::vector<Light> fresh;
     using Patches = std::map<std::string, std::shared_ptr<const Patch>>;
     Patches patches;
@@ -168,14 +242,27 @@ private:
     double builtAt = 0;
     std::map<std::string, std::string> trouble;
     double origin = 0, speed = 0.5, latest = -1e9;       // speed in bars per second
-    Frac originBar, asked;                     // asked: how far notes have been sent
+    Frac originBar, asked, frozenAt;           // asked: how far notes have been sent
     bool quit = false;
 
     int out = -1, news[2] = {-1, -1};
-    sockaddr_in to{};
+    sockaddr_in to{}, engine{};
     std::thread thread;
 
     double timeOf(Frac bar) const { return origin + (bar - originBar).value() / speed; }
+
+    Frac barAt(double t) const { return originBar + Frac(std::llround((t - origin) * speed * 46080), 46080); }
+
+    void goOn() {
+        origin = now() + THAW;
+        originBar = frozenAt;
+        halted = PLAYING;
+        order("/slop2/go", origin);
+        wake.notify_all();
+    }
+
+    // Notes that will not play after all have no light.
+    void forget() { fresh.clear(); struck.clear(); }
 
     // Something still sounds, or would when unmuted.
     bool playing() const { return !parts.empty(); }
@@ -184,6 +271,7 @@ private:
     void restart() {
         origin = now() + AHEAD;
         originBar = asked = 0;
+        halted = PLAYING;
     }
 
     int freeOrbit() const {
@@ -198,19 +286,21 @@ private:
     void loop() {
         std::unique_lock<std::mutex> hold(lock);
         while (!quit) {
-            if (!playing()) { wake.wait(hold); continue; }
+            if (!playing() || halted != PLAYING) { wake.wait(hold); continue; }
             double t = now();
             // After a long pause, such as a stopped process, go on from here.
             if (timeOf(asked) < t - 0.5) { origin = t; originBar = asked; }
-            Frac until = originBar + Frac(std::llround((t + AHEAD - origin) * speed * 46080), 46080);
+            Frac until = barAt(t + AHEAD);
             if (asked < until) {
                 Span span{asked, until};
                 asked = until;
                 std::map<std::string, Part> current = parts;
                 Patches known = patches;
+                const std::map<int, Hold> held = holds;
                 std::vector<Hit> hit;
                 double start = origin, rate = speed;
                 Frac startBar = originBar;
+                const unsigned age = orders;
                 hold.unlock();                 // the screen never waits for this
                 std::vector<Light> lit;
                 std::map<std::string, std::string> bad;
@@ -220,7 +310,19 @@ private:
                     try {
                         budget = 5000;
                         Span mine{span.begin, std::min(span.end, Frac(p.second.last == INT64_MAX ? span.end.floor() + 1 : p.second.last))};
-                        for (const Event& e : p.second.pattern(mine)) {
+                        Events events;
+                        Pattern pattern = p.second.pattern;
+                        for (auto& h : held) if (h.second.part.empty() || h.second.part == p.first) pattern = h.second.change(pattern);
+                        try { events = pattern(mine); }
+                        catch (const TooMuch&) {               // what a key does never takes the part away
+                            if (held.empty()) throw;
+                            budget = 5000;
+                            events = p.second.pattern(mine);
+                        }
+                        // Paused or stopped in the meantime? Then these notes are not to be sent.
+                        std::lock_guard<std::mutex> ordered(sending);
+                        if (age != orders) break;
+                        for (const Event& e : events) {
                             if (!e.starts()) continue;
                             double at = start + (e.span.begin - startBar).value() / rate;
                             double length = (e.span.end - e.span.begin).value() / rate;
@@ -232,6 +334,7 @@ private:
                     } catch (const std::exception& e) { bad[p.first] = e.what(); }
                 }
                 hold.lock();
+                if (age != orders) continue;
                 latest = std::max(latest, late);
                 for (auto& b : bad) { trouble[b.first] = b.second; parts.erase(b.first); }
                 for (auto it = parts.begin(); it != parts.end();) it = Frac(it->second.last == INT64_MAX ? INT32_MAX : it->second.last) <= span.end ? parts.erase(it) : std::next(it);
@@ -244,6 +347,50 @@ private:
     }
 
     // ---- OSC
+
+    std::mutex sending;                        // a note can't slip out after an order to stop
+    std::atomic<unsigned> orders{0};
+
+    // To the sound engine's language side, see bench/synths.scd. Without a
+    // time it means right now.
+    void order(const std::string& what, double at) {
+        std::string message, bundle("#bundle\0", 8);
+        text(message, what);
+        text(message, ",");
+        std::lock_guard<std::mutex> ordered(sending);
+        orders++;
+        if (at > 0) {
+            moment(bundle, at);
+            word(bundle, uint32_t(message.size()));
+            message = bundle + message;
+        }
+        sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    }
+
+    // Sets control buses, right in the audio server.
+    void tell(const std::vector<Knobs::Bus>& buses) const {
+        if (buses.empty()) return;
+        std::string message, types = ",", values;
+        for (const Knobs::Bus& b : buses) {
+            types += "if";
+            word(values, uint32_t(b.number));
+            word(values, bits(b.value));
+        }
+        text(message, "/c_set");
+        text(message, types);
+        message += values;
+        sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&engine), sizeof engine);
+    }
+
+    // SuperDirt wants a moment as seconds since 1900.
+    static void moment(std::string& bundle, double at) {
+        timespec clock{};
+        clock_gettime(CLOCK_REALTIME, &clock);
+        double wait = at - now(), seconds = double(clock.tv_sec) + std::floor(wait), rest = double(clock.tv_nsec) / 1e9 + wait - std::floor(wait);
+        if (rest >= 1) { rest -= 1; seconds += 1; }
+        word(bundle, uint32_t(uint64_t(seconds) + 2208988800u));
+        word(bundle, uint32_t(rest * 4294967295.0));
+    }
 
     static void text(std::string& m, const std::string& s) { m += s; m.append(4 - s.size() % 4, '\0'); }
     static void word(std::string& m, uint32_t v) { v = htonl(v); m.append(reinterpret_cast<char*>(&v), 4); }
@@ -276,17 +423,22 @@ private:
         number(types, values, "delta", length);
         if (!controls.count("orbit")) { types += "si"; text(values, "orbit"); word(values, uint32_t(orbit)); }
         static const std::set<std::string> ours = {"note", "chord", "root", "mode", "add", "octave", "transpose", "raw"};
+        // What SuperDirt hands on as it is, so that it can be a bus that a knob turns.
+        static const std::set<std::string> direct = {"cutoff", "resonance", "hcutoff", "hresonance", "bandf", "bandq"};
         for (auto& c : controls) {
             if (ours.count(c.first)) continue;
-            if (c.second.numeric && c.first != "s") number(types, values, c.first, c.second.number);
+            const int bus = c.second.live >= 0 && direct.count(c.first) ? knobs.bus(c.second.live) : -1;
+            const int volume = c.second.live >= 0 && c.first == "gain" && !controls.count("overgain") ? knobs.bus(c.second.live, Knobs::VOLUME) : -1;
+            if (volume >= 0) { types += "ss"; text(values, "amp"); text(values, "c" + std::to_string(volume)); }
+            else if (bus >= 0) { types += "ss"; text(values, c.first); text(values, "c" + std::to_string(bus)); }
+            else if (c.second.numeric && c.first != "s") number(types, values, c.first, c.second.number);
             else { types += "ss"; text(values, c.first); text(values, c.second.word); }
         }
 
-        // SuperDirt wants the moment as seconds since 1900.
-        timespec clock{};
-        clock_gettime(CLOCK_REALTIME, &clock);
-        double wait = at - now(), seconds = double(clock.tv_sec) + std::floor(wait), rest = double(clock.tv_nsec) / 1e9 + wait - std::floor(wait);
-        if (rest >= 1) { rest -= 1; seconds += 1; }
+        {
+            std::lock_guard<std::mutex> hold(busLock);
+            tell(knobs.fresh());               // before the first note that reads them
+        }
 
         std::vector<double> keys;
         if (!pitches(controls, keys)) keys = {NAN};
@@ -296,8 +448,7 @@ private:
             text(message, "/dirt/play");
             text(message, itsTypes);
             message += itsValues;
-            word(bundle, uint32_t(uint64_t(seconds) + 2208988800u));
-            word(bundle, uint32_t(rest * 4294967295.0));
+            moment(bundle, at);
             word(bundle, uint32_t(message.size()));
             bundle += message;
             sendto(out, bundle.data(), bundle.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
