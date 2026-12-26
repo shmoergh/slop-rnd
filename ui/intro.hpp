@@ -11,7 +11,7 @@ inline bool App::animating() const {
     return intro || panel || now() < knobsSince + KNOBS_IN;
 }
 
-// Hides the text that the line has not reached yet.
+// Hides the text that the line has not reached yet. The bars see to themselves.
 inline void App::sweep() {
     double t = drawn - introSince;
     if (t > SWEEP + 0.4) intro = false;
@@ -20,13 +20,11 @@ inline void App::sweep() {
     int bottom = knobTop() - 1, y = int(part(t, 0, SWEEP) * bottom * screen.ch);
     if (t < SWEEP) screen.scan = y;
     for (int row = 0; row < screen.rows; row++) {
-        if (row >= bottom && row < buttonTop()) continue;
-        int distance = row < bottom ? y - row * screen.ch : 0;
+        if (row >= bottom) break;
+        int distance = y - row * screen.ch;
         for (int c = 0; c < screen.cols; c++) {
             Cell& cell = screen.at(c, row);
-            if (row >= bottom) {                            // the buttons, typed from the left
-                if (c > part(t, SWEEP - 0.3, 0.5) * screen.cols) cell = Cell{};
-            } else if (distance < screen.ch) {
+            if (distance < screen.ch) {
                 cell = Cell{};
                 if (row % 3 == 1 && c % 5 == 2) { cell.ch = U'·'; cell.colour = DIM; }
             } else if (distance < 4 * screen.ch && t < SWEEP && cell.ch != U' ') {

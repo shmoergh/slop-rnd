@@ -20,6 +20,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `app.hpp` | The editor as a whole; its functions are in the next ones |
 | `play.hpp` | Running code, saving, back to safety |
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
+| `menus.hpp` | The bars at the top and the bottom of every page |
 | `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
 | `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
@@ -40,6 +41,10 @@ part you are in, amber is playing, dim is muted or not started.
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
 | Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
 | Sound page, scanner, and back | Ctrl+O, Ctrl+N | the same |
+
+The bar at the bottom shows these keys without the Ctrl: `[space]` is Ctrl+Space.
+The light in the top bar flashes on every beat, stays on in a pause and is off
+when nothing plays.
 
 An opening bracket brings its closing one along, and goes around a selection.
 

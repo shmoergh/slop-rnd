@@ -122,41 +122,40 @@ public:
 
     // Text on a canvas, at a pixel position.
     void text(Canvas& canvas, int x, int y, const Text& s, Colour colour, bool isBold = false) const {
+        text(canvas, x, y, s, PALETTE[colour], isBold);
+    }
+    void text(Canvas& canvas, int x, int y, const Text& s, uint32_t ink, bool isBold = false) const {
         const Font& font = isBold ? bold : regular;
         for (char32_t c : s) {
             auto it = font.glyphs.find(c);
             if (it == font.glyphs.end()) it = font.glyphs.find(U'?');
             for (int j = 0; j < ch; j++)
                 for (int i = 0; i < cw; i++)
-                    if (it->second[j * font.stride + i / 8] >> (7 - i % 8) & 1) canvas.fill(x + i, y + j, 1, 1, PALETTE[colour]);
+                    if (it->second[j * font.stride + i / 8] >> (7 - i % 8) & 1) canvas.fill(x + i, y + j, 1, 1, ink);
             x += cw;
         }
     }
 
+    int wide() const { return width; }
+    int tall() const { return height; }
+
+    // Shows a canvas as wide as the screen at its top or its bottom. The text
+    // grid leaves those lines alone from then on.
+    void strip(const Canvas& canvas, int y) {
+        const bool top = y == 0;
+        (top ? stripTop : stripBottom) = top ? canvas.height : y;
+        show(canvas, 0, y, strips[top]);
+    }
+
     // Shows a canvas in place of the text from a row on, until uncover().
-    // The screen's memory is slow, so only what changed goes there.
     void cover(const Canvas& canvas, int row) {
         coverFrom = row;
         coverTo = row + canvas.height / ch;
-        const size_t w = size_t(canvas.width);
-        const bool all = covered.size() != canvas.pixels.size() || now() - coveredAt > 2;
-        if (all) { covered = canvas.pixels; coveredAt = now(); }
-        for (int y = 0; y < canvas.height; y++) {
-            const uint32_t* fresh = &canvas.pixels[size_t(y) * w];
-            uint32_t* old = &covered[size_t(y) * w];
-            size_t from = 0, to = w;
-            if (!all) {
-                if (memcmp(fresh, old, w * 4) == 0) continue;
-                while (fresh[from] == old[from]) from++;
-                while (fresh[to - 1] == old[to - 1]) to--;
-                memcpy(old + from, fresh + from, (to - from) * 4);
-            }
-            memcpy(pixels + size_t(oy + row * ch + y) * pitch + ox + from, fresh + from, (to - from) * 4);
-        }
+        show(canvas, ox, oy + row * ch, covered);
     }
 
     void uncover() {
-        covered.clear();
+        covered.pixels.clear();
         for (int i = coverFrom * cols; i < coverTo * cols; i++) shown[i].ch = 0;
         coverFrom = coverTo = 0;
     }
@@ -165,7 +164,7 @@ public:
     void flush(bool all) {
         int scanRow = scan < 0 ? -1 : scan / ch;
         if (all) {
-            for (int y = 0; y < height; y++)
+            for (int y = stripTop; y < std::min(height, stripBottom); y++)
                 if (y < oy || y >= oy + rows * ch) std::fill_n(pixels + size_t(y) * pitch, width, BACK);
                 else {
                     std::fill_n(pixels + size_t(y) * pitch, ox, BACK);
@@ -175,6 +174,7 @@ public:
         for (int i = 0; i < cols * rows; i++) {
             int row = i / cols;
             if (row >= coverFrom && row < coverTo) continue;
+            if (oy + row * ch < stripTop || oy + (row + 1) * ch > stripBottom) continue;
             if (!all && cells[i] == shown[i] && row != scanRow && row != shownScanRow) continue;
             draw(i % cols, row, cells[i]);
             shown[i] = cells[i];
@@ -183,6 +183,27 @@ public:
     }
 
 private:
+    struct Shown { std::vector<uint32_t> pixels; double at = 0; };
+
+    // The screen's memory is slow, so only what changed goes there.
+    void show(const Canvas& canvas, int left, int top, Shown& was) {
+        const size_t w = size_t(canvas.width);
+        const bool all = was.pixels.size() != canvas.pixels.size() || now() - was.at > 2;
+        if (all) { was.pixels = canvas.pixels; was.at = now(); }
+        for (int y = 0; y < canvas.height; y++) {
+            const uint32_t* fresh = &canvas.pixels[size_t(y) * w];
+            uint32_t* old = &was.pixels[size_t(y) * w];
+            size_t from = 0, to = w;
+            if (!all) {
+                if (memcmp(fresh, old, w * 4) == 0) continue;
+                while (fresh[from] == old[from]) from++;
+                while (fresh[to - 1] == old[to - 1]) to--;
+                memcpy(old + from, fresh + from, (to - from) * 4);
+            }
+            memcpy(pixels + size_t(top + y) * pitch + left + from, fresh + from, (to - from) * 4);
+        }
+    }
+
     void draw(int col, int row, const Cell& cell) {
         const Font& font = cell.bold ? bold : regular;
         auto it = font.glyphs.find(cell.ch);
@@ -200,7 +221,7 @@ private:
     Font regular, bold;
     int width, height, pitch, coverFrom = 0, coverTo = 0, shownScanRow = -1;
     uint32_t* pixels;
-    std::vector<uint32_t> covered;            // the canvas on the screen
-    double coveredAt = 0;
+    int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines
+    Shown covered, strips[2];                 // the canvases on the screen
     std::vector<Cell> cells, shown;
 };

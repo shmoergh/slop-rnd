@@ -176,10 +176,10 @@ inline void App::fingerFrame() {
     int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
     if (finger.down && finger.fresh) {
         skipAnimation();
-        bool tab = row < BOARD && column >= 8 && column < 31;
+        bool tab = row < BOARD && column < TABS[2] + 8;
         if (tab || (page == SOUND_PAGE && row >= buttonTop())) {
             finger.fresh = finger.ours = false;
-            if (tab) turnPage(column < 15 ? 0 : column < 23 ? 1 : 2);
+            if (tab) turnPage(column < TABS[1] - 1 ? 0 : column < TABS[2] - 1 ? 1 : 2);
             else press(std::clamp((column - LEFT) / 11, 0, 4));
             return;
         }
@@ -465,48 +465,3 @@ inline void App::draw() {
     sweep();
     screen.flush(false);
 }
-
-inline void App::drawHeader() {
-    screen.text(LEFT, 1, U"slop2", BRIGHT, true);
-    Text status;
-    if (!started) status = U"starting";
-    else {
-        char s[64], load[32] = "no audio";
-        if (cpuTime > now() - 4) snprintf(load, sizeof load, "cpu %.0f%%", cpu);
-        snprintf(s, sizeof s, "%g bpm  %s", std::round(player.tempo() * 10) / 10, load);
-        status = decode(s);
-        const Player::State state = playing.empty() ? Player::SILENT : player.state();
-        if (state != Player::SILENT) {        // where the music is, in place of nothing
-            snprintf(s, sizeof s, state == Player::PLAYING ? "bar %d" : state == Player::PAUSED ? "paused" : "stopped", int(player.bar()) + 1);
-            if (state != Player::PLAYING || status.size() + strlen(s) > 24) status = status.substr(0, status.find(U"  "));
-            screen.text(screen.cols - 4 - int(status.size() + strlen(s)), 1, decode(s), state == Player::PLAYING ? DIM : BRIGHT);
-        }
-    }
-    screen.text(screen.cols - 2 - int(status.size()), 1, status, DIM);
-    const Text tabs[] = {U"code", U"sound", U"scan"};
-    const int here = page == CODE_PAGE ? 0 : scanning ? 2 : 1;
-    for (int i = 0, at = 10; i < 3; at += int(tabs[i++].size()) + 3) {
-        screen.text(at, 1, tabs[i], i == here ? BRIGHT : DIM, i == here);
-        for (int c = 0; i == here && c < int(tabs[i].size()); c++) screen.put(at + c, 2, U'━', BRIGHT);
-    }
-}
-
-inline void App::drawButtons(const string& part) {
-    auto it = playing.find(part);
-    bool muted = it != playing.end() && it->second;
-    const bool sound = page == SOUND_PAGE, scan = sound && scanning;
-    const bool own = hasKeyboard();           // a terminal can't send all of them
-    const Player::State state = player.state();
-    const Text names[] = {sound ? U"try" : U"run", scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",
-                          state == Player::PLAYING && !playing.empty() ? U"pause" : U"play", U"stop", U"undo"};
-    const Text keys[] = {own ? U"^enter" : U"^E", sound && !scan ? U"^D" : own && !sound ? U"^M" : U"^T", own ? U"^space" : U"^P", own ? U"^." : U"^K", U"^Z"};
-    for (int i = 0; i < 5; i++) {
-        int c = LEFT + i * 11, row = screen.rows - 2;
-        bool lit = i == pressed && now() < pressedUntil;
-        Text label = names[i];
-        if (lit) label.resize(8, U' ');
-        for (char32_t ch : label) screen.put(c++, row, ch, lit ? BRIGHT : AMBER, false, lit);
-        screen.text(LEFT + i * 11, row + 1, keys[i], DIM);
-    }
-}
-

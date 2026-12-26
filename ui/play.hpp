@@ -340,6 +340,10 @@ inline double App::nextLight() const {
     for (const Light& l : lights)
         for (double t : {l.start, flashEnd(l), l.end})
             if (t > drawn) next = std::min(next, t);
+    if (!playing.empty() && player.state() == Player::PLAYING) {        // the light in the top bar
+        const auto [since, length] = beat();
+        next = std::min(next, now() + (since < BEAT ? BEAT : length) - since);
+    }
     if (page == SOUND_PAGE) for (const Hit& h : hits) if (h.start > drawn) next = std::min(next, h.start);
     return next;
 }

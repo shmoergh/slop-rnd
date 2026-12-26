@@ -222,6 +222,9 @@ private:
     double lastKnobRun = 0;
 
     static constexpr int LEFT = 2, CODE = 4, TOP = 4;
+    static constexpr int TABS[] = {4, 11, 19};    // where the pages stand in the top bar
+    static constexpr double BEAT = 0.12;          // how long its light is on
+    Canvas header, footer;
     int knobTop() const { return screen.rows - 11; }
     int codeBottom() const { return knobTop() - 2; }
     int buttonTop() const { return screen.rows - 3; }
@@ -509,6 +512,8 @@ private:
     void draw();
     void drawHeader();
     void drawButtons(const string& part);
+    static void uncoverFromLeft(Canvas& c, double amount);
+    std::pair<double, double> beat() const;
     // ---- the build-up
 
     bool animating() const;
@@ -525,6 +530,7 @@ private:
 
 #include "play.hpp"
 #include "devices.hpp"
+#include "menus.hpp"
 #include "code_page.hpp"
 #include "panel.hpp"
 #include "sound_page.hpp"
