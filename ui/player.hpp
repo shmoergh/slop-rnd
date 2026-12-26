@@ -82,6 +82,13 @@ public:
         if (it != parts.end()) it->second.muted = on;
     }
 
+    // The channel of the sound engine that a part has, or -1.
+    int orbit(const std::string& name) const {
+        std::lock_guard<std::mutex> hold(lock);
+        auto it = parts.find(name);
+        return it == parts.end() ? -1 : it->second.orbit;
+    }
+
     void drop(const std::string& name) {
         std::lock_guard<std::mutex> hold(lock);
         parts.erase(name);

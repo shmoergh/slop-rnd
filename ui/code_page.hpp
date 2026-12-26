@@ -444,7 +444,6 @@ inline void App::draw() {
             bool on = it != playing.end() && !it->second && state != Player::STOPPED;
             colour = on || synths.count(synth) || nameOf(lines[b.first]).compare(0, 4, "key ") == 0 ? AMBER : DIM;
             if (inBlock && b.first == current.first) colour = BRIGHT;
-            if (on && v.line == b.first && v.from == 0) screen.put(LEFT, row, U'●', colour);
         }
         int name = !part.empty() && v.line == b.first ? int(part.size()) : 0;
         for (int c = v.from; c < v.to; c++) {
@@ -464,6 +463,7 @@ inline void App::draw() {
     else drawKnobs(inBlock ? &current : nullptr);
     if (now() < hintUntil) screen.text(LEFT, knobTop() - 1, hint, AMBER);
     drawButtons(inBlock ? partOf(blockText(current)) : "");
+    drawAround(inBlock ? &current : nullptr);
     drawSquares();
     sweep();
     screen.flush(false);

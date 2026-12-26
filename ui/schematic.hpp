@@ -4,60 +4,7 @@
 
 #pragma once
 
-#include "patch.hpp"
-
-static const uint32_t BACK = 0x0A0600, FAINT = 0x3C2600, EMBER = 0x5A1E08;
-// Orange is only for what moves something else.
-enum Colour : uint8_t { DIM, AMBER, BRIGHT, ORANGE };
-static const uint32_t PALETTE[] = {0x8C5800, 0xE89600, 0xFFC850, 0xFF5A1F};
-
-// One colour over another, the more the closer to 1.
-static uint32_t blend(uint32_t under, uint32_t over, double amount) {
-    uint32_t c = 0;
-    for (int shift : {16, 8, 0}) {
-        const double a = under >> shift & 255, b = over >> shift & 255;
-        c |= uint32_t(std::lround(a + (b - a) * std::clamp(amount, 0.0, 1.0))) << shift;
-    }
-    return c;
-}
-
-// A picture to draw freely in, for what the text grid cannot show.
-struct Canvas {
-    int width = 0, height = 0;
-    std::vector<uint32_t> pixels;
-
-    void resize(int w, int h) { width = w; height = h; pixels.assign(size_t(w) * h, BACK); }
-    void fill(int x, int y, int w, int h, uint32_t colour) {
-        int x0 = std::max(x, 0), x1 = std::min(x + w, width);
-        for (int j = std::max(y, 0); j < std::min(y + h, height) && x0 < x1; j++)
-            std::fill(pixels.begin() + size_t(j) * width + x0, pixels.begin() + size_t(j) * width + x1, colour);
-    }
-    void frame(int x, int y, int w, int h, int thick, uint32_t colour) {
-        fill(x, y, w, thick, colour);
-        fill(x, y + h - thick, w, thick, colour);
-        fill(x, y, thick, h, colour);
-        fill(x + w - thick, y, thick, h, colour);
-    }
-    void corners(int x, int y, int w, int h, int arm, int thick, uint32_t colour) {
-        for (int cx : {x, x + w - arm}) for (int cy : {y, y + h - thick}) fill(cx, cy, arm, thick, colour);
-        for (int cx : {x, x + w - thick}) for (int cy : {y, y + h - arm}) fill(cx, cy, thick, arm, colour);
-    }
-    void line(double x0, double y0, double x1, double y1, int thick, uint32_t colour) {
-        int n = int(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0))) + 1;
-        for (int i = 0; i <= n; i++)
-            fill(int(x0 + (x1 - x0) * i / n) - thick / 2, int(y0 + (y1 - y0) * i / n) - thick / 2, thick, thick, colour);
-    }
-    // A curve through f(0..1) = 0..1, from the bottom of a box up.
-    template <class F> void curve(int x, int y, int w, int h, int thick, uint32_t colour, F f) {
-        int before = 0;
-        for (int i = 0; i <= w; i++) {
-            int now = y + h - int(std::clamp(double(f(double(i) / w)), 0.0, 1.0) * h);
-            if (!i) before = now;
-            fill(x + i, std::min(before, now) - thick / 2, 1, std::abs(now - before) + thick, colour);
-            before = now;
-        }
-    }
-};
+#include "details.hpp"
 
 // The last note of the synth, to show what it does to the modules.
 struct Live {
@@ -69,7 +16,10 @@ public:
     using Writer = std::function<void(Canvas&, int, int, const std::string&, Colour, bool)>;
     struct Box { std::string id; int x, y, w, h, column; };
 
+    using Small = std::function<void(Canvas&, int, int, const std::string&, uint32_t, bool)>;
+
     std::vector<Box> boxes;
+    Box scope{};                               // the room that is left for a picture of the sound, or no width
 
     const Box* find(const std::string& id) const {
         for (const Box& b : boxes) if (b.id == id) return &b;
@@ -122,11 +72,22 @@ public:
         }
         int slot = nearest(down);
         place("+", slot % 2 * 2, sourceRows + slot / 2);
+        scope = {};
+        empty.clear();
+        for (int i = 0; i < down * 2; i++) if (!taken[size_t(i)]) empty.push_back({"", columns[i % 2 * 2], top + (sourceRows + i / 2) * (tall + gap), w, tall, i % 2 * 2});
+        if (tall < 100 || std::find(taken.begin(), taken.end(), false) == taken.end()) return;
+        slot = nearest(down);
+        scope = {"", columns[slot % 2 * 2], top + (sourceRows + slot / 2) * (tall + gap), w, tall, slot % 2 * 2};
     }
 
-    void draw(Canvas& c, const Patch& patch, const std::string& selected, const Live& live, double time, const Writer& write) const {
+    void draw(Canvas& c, const Patch& patch, const std::string& selected, const Live& live, double time, const Writer& write, const Small& small) const {
         c.fill(0, 0, c.width, c.height, BACK);
         for (int y = 20; y < c.height; y += 56) for (int x = 28; x < c.width; x += 56) c.fill(x, y, 3, 3, FAINT);
+        for (const Box& b : empty)
+            for (int x : {b.x + 14, b.x + b.w / 2, b.x + b.w - 14}) for (int y : {b.y + 10, b.y + b.h - 10}) {
+                c.fill(x - 6, y, 13, 1, PALETTE[DIM]);
+                c.fill(x, y - 6, 1, 13, PALETTE[DIM]);
+            }
         const bool on = live.age >= 0 && live.age < live.held + 0.4;
 
         // The sound's own way
@@ -180,8 +141,39 @@ public:
             std::string title = m.kind->word == "sample" ? m.dials[0].choice : b.id;
             title.resize(std::min<size_t>(title.size(), 15));
             write(c, b.x + 10, b.y + 3, title, colour, chosen);
+            const std::string label = Schematic::label(patch, b.id), number = label.substr(label.size() - 2);
+            const int room = b.w - 24 - int(title.size()) * 14;
+            const std::string& fits = room >= int(label.size()) * 8 ? label : room >= 16 ? number : "";
+            small(c, b.x + b.w - 10 - int(fits.size()) * 8, b.y + 9, fits, chosen || mover ? PALETTE[colour] : PALETTE[DIM], false);
             if (b.h >= 78) picture(c, patch, m, b.x + 14, b.y + 38, b.w - 28, b.h - 50, PALETTE[colour], live, time);
+            const std::string& word = m.kind->word;
+            if (b.h >= 78 && (word == "lpf" || word == "hpf" || word == "bpf")) frequency(c, patch, m, b.x + 14, b.y + 38, b.w - 28, b.h - 50, live, small);
         }
+        // How far each mover reaches, on its wire
+        auto fill = [&](int x, int y, int w, int h, uint32_t k) { c.fill(x, y, w, h, k); };
+        auto letters = [&](int x, int y, const std::string& s, uint32_t k, bool bold) { small(c, x, y, s, k, bold); };
+        for (const Module& m : patch.modules) {
+            int k = 0;
+            for (const Position& p : m.dials)
+                for (const Follow& f : p.follows) {
+                    const Box *a = find(f.mover), *b = find(m.id);
+                    const int side = b->column == 0 ? 0 : b->column == 2 ? 1 : a->column == 2 ? 1 : 0, y = b->y + b->h / 2 - 34 - 20 * k++;
+                    const std::string s = (f.amount > 0 ? "+" : "") + writeNumber(f.amount);
+                    if (y > b->y - gap) plate(fill, letters, lanes[side] - plateWidth(s) / 2, y, s, PALETTE[ORANGE]);
+                }
+        }
+    }
+
+    // What a module is for, and its number on the way of the sound.
+    static std::string label(const Patch& patch, const std::string& id) {
+        std::vector<std::string> order;
+        for (const Module& m : patch.modules) if (m.is(Kind::SOURCE)) order.push_back(m.id);
+        for (const Module* m : patch.chain()) order.push_back(m->id);
+        for (const Module& m : patch.modules) if (m.is(Kind::MOVER)) order.push_back(m.id);
+        const Module* m = patch.find(id);
+        const int number = int(std::find(order.begin(), order.end(), id) - order.begin()) + 1;
+        const char* what = m->is(Kind::SOURCE) ? "SOURCE" : m->is(Kind::MOVER) ? "MOVE" : m->is(Kind::SPACE) ? "SPACE" : m->is(Kind::OUT) ? "OUT" : "SHAPE";
+        return std::string(what) + (number < 10 ? " 0" : " ") + std::to_string(number);
     }
 
     // Where a dial stands right now, with everything that moves it, from 0 to 1.
@@ -192,6 +184,7 @@ public:
     }
 
 private:
+    std::vector<Box> empty;                    // places without a module
     int gap = 30, sourceRows = 1, lanes[2] = {0, 0};
     using Points = std::vector<std::pair<int, int>>;
 
@@ -251,6 +244,23 @@ private:
                 break;
             }
         }
+    }
+
+    // A filter's scale, and where on it the filter stands right now.
+    static void frequency(Canvas& c, const Patch& patch, const Module& m, int x, int y, int w, int h, const Live& live, const Small& small) {
+        const Dial& d = m.kind->dials[0];
+        auto place = [&](double amount) { return x + int((.08 + .84 * amount) * w); };
+        for (double decade : {10., 100., 1000., 10000.})
+            for (double times : {1., 2., 5.}) if (decade * times >= d.low && decade * times <= d.high) {
+                const int tall = times == 1 ? 7 : 4;
+                c.fill(place(d.toAmount(decade * times)), y + h + 2 - tall, 1, tall, PALETTE[DIM]);
+            }
+        const double amount = standing(patch, m, 0, live);
+        const std::string s = writeNumber(d.toValue(amount) >= 1000 ? std::round(d.toValue(amount) / 10) * 10 : d.toValue(amount)) + " HZ";
+        const bool moved = !m.dials[0].follows.empty();
+        plate([&](int px, int py, int pw, int ph, uint32_t k) { c.fill(px, py, pw, ph, k); },
+              [&](int px, int py, const std::string& t, uint32_t k, bool bold) { small(c, px, py, t, k, bold); },
+              std::clamp(place(amount) - plateWidth(s) / 2, x, x + w - plateWidth(s)), y - 6, s, PALETTE[moved ? ORANGE : AMBER]);
     }
 
     static void picture(Canvas& c, const Patch& patch, const Module& m, int x, int y, int w, int h, uint32_t ink, const Live& live, double time) {

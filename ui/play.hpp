@@ -113,6 +113,7 @@ inline void App::evaluate(const Text& t, bool quietly) {
             player.play(p.part, p.pattern, runs);
         }
         known[p.part] = t;
+        uses[p.part].assign(p.sounds.begin(), p.sounds.end());
         since = player.bar();
         if (!quietly) playing.emplace(p.part, false);
         Text missing;
@@ -393,9 +394,10 @@ inline void App::everySecond() {
 
 // "/status.reply" ,iiiiiffdd: the first float is the average CPU load.
 inline void App::audioStatus() {
-    uint8_t p[256];
+    uint8_t p[4096];
     ssize_t n;
     while ((n = recv(scsynth, p, sizeof p, 0)) > 0) {
+        if (hearMeters(p, size_t(n))) continue;
         if (n < 52 || memcmp(p, "/status.reply", 13) != 0) continue;
         size_t at = 16;
         at += (strnlen(reinterpret_cast<char*>(p) + at, 32) + 4) & ~size_t(3);

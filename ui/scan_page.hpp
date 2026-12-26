@@ -416,7 +416,8 @@ inline std::vector<App::Item> App::items(int list) const {
 
 inline void App::drawScan() {
     auto write = [this](Canvas& c, int x, int y, const string& s, Colour colour, bool bold) { screen.text(c, x, y, decode(s), colour, bold); };
-    Scanner::draw(board, landscape(), scanView(), write);
+    auto small = [this](Canvas& c, int x, int y, const string& s, uint32_t colour, bool bold) { screen.small(c, x, y, s, colour, bold); };
+    Scanner::draw(board, landscape(), scanView(), write, small);
     screen.cover(board, BOARD);
     drawNames();
     const int top = knobTop();

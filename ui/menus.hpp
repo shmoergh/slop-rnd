@@ -75,11 +75,20 @@ inline void App::drawButtons(const string& part) {
     const int top = footer.height - BAR;
     footer.fill(0, 0, footer.width, footer.height, BACK);
     footer.fill(0, top, footer.width, BAR, PALETTE[DIM]);
+    const bool plays = state == Player::PLAYING && !playing.empty();
+    const Sign signs[] = {sound ? PLAY : RUN, scan && it == playing.end() ? PLAY : sound && !scan ? REMOVE : MUTE, plays ? PAUSE : PLAY, STOP, UNDO};
+    auto fill = [this](int x, int y, int w, int h, uint32_t c) { footer.fill(x, y, w, h, c); };
+    auto lit = [&](int i) { return (i == 2 && plays) || (i == pressed && now() < pressedUntil); };
     for (int i = 0; i < 5; i++) {
-        const int x = screen.ox + (LEFT + i * STEP) * screen.cw;
-        if (i == pressed && now() < pressedUntil) footer.fill(x - screen.cw, top, STEP * screen.cw, BAR, PALETTE[BRIGHT]);
+        const int x = screen.ox + (LEFT + i * STEP) * screen.cw, w = STEP * screen.cw;
+        if (lit(i)) {                         // lit while it plays, with a corner cut off
+            const uint32_t light = PALETTE[i == 2 && plays && i == pressed && now() < pressedUntil ? AMBER : BRIGHT];
+            footer.fill(x - screen.cw, top, w, BAR - 14, light);
+            for (int j = 0; j < 14; j++) footer.fill(x - screen.cw + j, top + BAR - 14 + j, w - j, 1, light);
+        } else if (i && !lit(i - 1)) footer.fill(x - screen.cw - 1, top + 16, 2, 52, BACK);
         screen.text(footer, x, top + TEXT, names[i], BACK, true);
         screen.text(footer, x, top + TEXT + screen.ch, keys[i], BACK);
+        sign(fill, signs[i], x + 112, top + TEXT + 7, BACK);
     }
     if (intro) uncoverFromLeft(footer, App::part(drawn - introSince, SWEEP - 0.3, 0.5));
     screen.strip(footer, above);

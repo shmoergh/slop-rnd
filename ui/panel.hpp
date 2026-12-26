@@ -178,9 +178,8 @@ inline void App::tapTempo() {
 inline void App::drawPanelTabs() {
     const Text tabs[] = {U"part", U"knobs", U"keys"};
     for (int i = 0, at = 36; i < 3; at += int(tabs[i++].size()) + 3) {
-        screen.put(at - 1, knobTop(), U' ', DIM);
+        if (i) screen.put(at - 2, knobTop(), U'─', DIM);
         screen.text(at, knobTop(), tabs[i], i == view ? BRIGHT : DIM, i == view);
-        screen.put(at + int(tabs[i].size()), knobTop(), U' ', DIM);
     }
 }
 
@@ -194,7 +193,7 @@ inline void App::drawKnobs(const Block* b) {
         screen.text(LEFT, top, name, BRIGHT, true);
         from += int(name.size()) + 1;
     }
-    for (int c = from; c < screen.cols - 2; c++) screen.put(c, top, U'─', DIM);
+    drawSoundLine(from, 35);
     drawPanelTabs();
     if (view == KNOBS_VIEW) { drawTurned(); return; }
     if (view == KEYS_VIEW) { drawProgrammed(); return; }
@@ -207,18 +206,14 @@ inline void App::drawKnobs(const Block* b) {
         if (in == 0) continue;
         const Knob& knob = KNOBS[i];
         Setting s = !name.empty() ? find(*b, knob) : Setting{};
-        int c = LEFT + i % 4 * 14, r = top + 2 + i / 4 * 4;
+        int c = LEFT + i % 4 * 14, r = top + 2 + i / 4 * 3;
         screen.text(c, r, knob.label, s.present ? AMBER : DIM);
         Text value = !s.present ? U"" : s.number ? lines[s.line].substr(s.from, s.to - s.from) : U"…";
         if (value.size() > 5) value.resize(5);
         screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
-        drawBar(c, r + 1, s.number ? knob.toAmount(s.value) * in : 0);
+        if (s.number) drawDial(c, r, knob.toAmount(s.value) * in, false, AMBER, shortNumber(knob.low), "", shortNumber(knob.high));
+        else drawNoDial(c, r);
     }
-}
-
-inline void App::drawBar(int c, int row, double amount) {
-    const int filled = int(std::lround(amount * BAR));
-    for (int x = 0; x < BAR; x++) screen.put(c + x, row, x < filled ? U'━' : U'─', x < filled ? BRIGHT : DIM);
 }
 
 inline void App::drawTurned() {
@@ -231,20 +226,21 @@ inline void App::drawTurned() {
         return;
     }
     for (int k = 1; k <= Knobs::COUNT; k++) {
-        const int c = LEFT + (k - 1) % 4 * 14, r = top + 2 + (k - 1) / 4 * 4;
+        const int c = LEFT + (k - 1) % 4 * 14, r = top + 2 + (k - 1) / 4 * 3;
         const Job* first = nullptr;
         int more = -1;
         for (const Job& j : all) if (j.knob == k) { if (!first) first = &j; more++; }
         screen.put(c, r, char32_t('0' + k), first ? BRIGHT : DIM, first != nullptr, k == heldKnob);
-        drawBar(c, r + 1, first ? knobs.at(k) : 0);
-        if (!first) continue;
+        if (!first) { drawNoDial(c, r); continue; }
         const Text value = decode(writeNumber(first->text.range.value(knobs.at(k))));
-        Text word = decode(first->word), part = decode(first->part);
+        Text word = decode(first->word);
         word.resize(std::min(word.size(), size_t(BAR - 3) - value.size()));
         screen.text(c + 2, r, word, AMBER);
         screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
-        if (more) part = part.substr(0, 8) + decode(" +" + std::to_string(more));
-        screen.text(c, r + 2, part.substr(0, size_t(BAR + 1)), DIM);
+        const string low = shortNumber(first->text.range.low), high = shortNumber(first->text.range.high), also = more ? "+" + std::to_string(more) : "";
+        string part = upper(first->part);
+        part.resize(std::min(part.size(), size_t(17) - low.size() - high.size() - also.size()));
+        drawDial(c, r, knobs.at(k), false, AMBER, low, part + also, high);
     }
 }
 
@@ -265,7 +261,16 @@ inline void App::drawProgrammed() {
         const Text& l = lines[it->second.line];
         Text what = l.substr(std::min(l.find_first_not_of(U"0123456789 ", 4), l.size()));
         const bool down = std::any_of(keysDown.begin(), keysDown.end(), [&](auto& d) { return d.second.key == it->second.key; });
-        what.resize(std::min(what.size(), size_t(12 - name.size())));
-        for (size_t x = 0; x < what.size(); x++) screen.put(c + int(name.size() + 1 + x), r, what[x], it->second.key ? AMBER : DIM, false, down);
+        const int at = c + int(name.size()) + 1, room = BAR - int(name.size()) - 1;
+        if (int(what.size()) <= room) {
+            for (int x = 0; x < int(what.size()); x++) screen.put(at + x, r, what[size_t(x)], it->second.key ? AMBER : DIM, false, down);
+            continue;
+        }
+        // A long one in small letters
+        what.resize(std::min(what.size(), size_t(room * screen.cw / 8)));
+        const int x = screen.ox + at * screen.cw, y = screen.oy + r * screen.ch + 7;
+        const uint32_t colour = PALETTE[it->second.key ? AMBER : DIM];
+        if (down) screen.box(x - 2, y - 1, int(what.size()) * 8 + 4, 18, colour);
+        screen.small(x, y, encode(what), down ? BACK : colour, false);
     }
 }

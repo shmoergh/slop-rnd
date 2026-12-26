@@ -1,12 +1,13 @@
 // The editor: what is on the screen and what it does. The class is here, and
-// its functions are in play.hpp, devices.hpp, code_page.hpp, connect.hpp, panel.hpp,
-// sound_page.hpp, scan_page.hpp and intro.hpp.
+// its functions are in play.hpp, devices.hpp, menus.hpp, meters.hpp, finder.hpp,
+// code_page.hpp, connect.hpp, panel.hpp, sound_page.hpp, scan_page.hpp and intro.hpp.
 
 #pragma once
 
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "midi.hpp"
+#include "details.hpp"
 #include "screen.hpp"
 #include "sockets.hpp"
 #include "player.hpp"
@@ -115,13 +116,13 @@ public:
             std::vector<pollfd> fds = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
             for (const Device& d : devices) fds.push_back({d.fd, POLLIN, 0});
             double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
-            for (int events = 1; events;) {         // news of notes to come needs no drawing yet
-                double wait = std::max(std::min(until, nextLight()) - now(), 0.0);
-                events = poll(fds.data(), nfds_t(fds.size()), int(std::ceil(wait * 1000)));
+            for (;;) {                              // news of notes to come needs no drawing yet
+                const double next = std::min(until, nextLight()), wait = std::max(std::min(next, nextQuestion()) - now(), 0.0);
+                int events = poll(fds.data(), nfds_t(fds.size()), int(std::ceil(wait * 1000)));
                 if (events > 0 && fds[3].revents) { hearLights(); events--; }
-                else if (events <= 0) break;
-                if (events) break;
-                events = now() < std::min(until, nextLight());
+                if (events) break;                  // or a signal
+                if (now() >= nextQuestion()) ask();
+                if (now() >= next) break;
             }
             if (fds[0].revents & POLLIN) keys();
             else if (fds[0].revents & (POLLHUP | POLLERR)) break;
@@ -183,7 +184,7 @@ private:
     bool dirtyKnob = false;
     double lastKnobRun = 0;
 
-    static constexpr int LEFT = 2, CODE = 4, TOP = 4;
+    static constexpr int LEFT = 2, CODE = 4, TOP = 4, BAR = 11;     // BAR: how wide a dial is
     static constexpr int TABS[] = {4, 11, 19};    // where the pages stand in the top bar
     static constexpr double BEAT = 0.12;          // how long its light is on
     Canvas header, footer;
@@ -313,8 +314,29 @@ private:
     void letGo(int number);
     void solo(const string& part);
     void tapTempo();
-    static constexpr int BAR = 11;
-    void drawBar(int c, int row, double amount);
+    void drawDial(int c, int row, double amount, bool middle, Colour colour, const string& low, const string& what, const string& high, double moved = -1);
+    void drawNoDial(int c, int row);
+    void drawSoundLine(int from, int to);
+    void drawAround(const Block* current);
+
+    // ---- what the sound engine says about the sound
+
+    static constexpr int POINTS = 512;
+    std::array<float, 12> levels{};           // how loud each orbit is
+    std::array<float, 13> chosen{};
+    std::vector<float> wave;
+    std::map<string, std::vector<string>> uses;    // part -> its sounds
+    int written = 0;
+    double peak = 0, loudAt = -1e9, askedAt = 0, chosenAt = 0;
+
+    bool listening() const;
+    double nextQuestion() const;
+    void choose();
+    void ask();
+    void tellEngine(const std::string& m) const;
+    static void oscWord(std::string& m, uint32_t v) { v = htonl(v); m.append(reinterpret_cast<char*>(&v), 4); }
+    bool hearMeters(const uint8_t* p, size_t n);
+    template <class Fill> bool trace(const Fill& fill, int x, int middle, int width, int high, int thick, uint32_t colour) const;
     void drawPanelTabs();
     void drawProgrammed();
 
@@ -429,6 +451,7 @@ private:
 
     std::vector<Name> names() const;
     void drawSound();
+    void drawScope();
     void drawNames();
     void drawChoices();
     void drawSlots(const Live& l);
@@ -514,6 +537,8 @@ private:
 #include "play.hpp"
 #include "devices.hpp"
 #include "menus.hpp"
+#include "meters.hpp"
+#include "finder.hpp"
 #include "code_page.hpp"
 #include "connect.hpp"
 #include "panel.hpp"

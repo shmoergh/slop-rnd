@@ -369,6 +369,7 @@ inline void App::newSynth() {
 }
 
 inline void App::strike() {
+    loudAt = std::max(loudAt, now() - 1);      // look at the wave often from now on
     if (!started) { say(U"the sound is still starting"); return; }
     if (patch.name.empty()) return;
     bool sampled = false;                  // samples sound as recorded at middle c
@@ -667,7 +668,9 @@ inline void App::drawSound() {
     } else if (picking) drawChoices();
     else {
         schematic.arrange(patch, board.width, board.height);
-        schematic.draw(board, patch, selected, l, drawn, write);
+        auto small = [this](Canvas& c, int x, int y, const string& s, uint32_t colour, bool bold) { screen.small(c, x, y, s, colour, bold); };
+        schematic.draw(board, patch, selected, l, drawn, write, small);
+        drawScope();
         const Schematic::Box* b = schematic.find(dragFrom);
         if (b && finger.moved) {
             const Colour colour = patch.find(dragFrom)->is(Kind::MOVER) ? ORANGE : BRIGHT;
@@ -681,6 +684,24 @@ inline void App::drawSound() {
 
     drawNames();
     drawSlots(l);
+}
+
+// The sound that comes out, where the modules leave room for it.
+inline void App::drawScope() {
+    const Schematic::Box& b = schematic.scope;
+    if (!b.w) return;
+    auto fill = [this](int x, int y, int w, int h, uint32_t c) { board.fill(x, y, w, h, c); };
+    fill(b.x, b.y, b.w, b.h, BACK);
+    board.corners(b.x, b.y, b.w, b.h, 16, 2, PALETTE[DIM]);
+    const int x = b.x + 12, w = b.w - 24, middle = b.y + b.h / 2 + 8;
+    fill(x, middle, w, 1, FAINT);
+    for (int i = 0; i <= 10; i++) fill(x + i * (w - 1) / 10, middle - 3, 1, 7, PALETTE[DIM]);
+    const bool loud = trace(fill, x, middle, w, b.h / 2 - 26, 2, PALETTE[BRIGHT]);
+    char level[16];
+    snprintf(level, sizeof level, "%.0f DB", 20 * std::log10(std::max(peak, 1e-4)));
+    const string right = loud ? level : "SILENT";
+    screen.small(board, x, b.y + 8, "OUT", PALETTE[DIM], false);
+    screen.small(board, x + w - 8 * int(right.size()), b.y + 8, right, PALETTE[loud ? AMBER : DIM], false);
 }
 
 inline void App::drawNames() {
@@ -719,7 +740,7 @@ inline void App::drawChoices() {
 }
 
 inline void App::drawSlots(const Live& l) {
-    const int top = knobTop(), BAR = 11;
+    const int top = knobTop();
     const Module* m = patch.find(selected);
     int from = LEFT;
     const std::vector<Slot> all = slots();
@@ -733,11 +754,17 @@ inline void App::drawSlots(const Live& l) {
         screen.text(end - int(more.size()), top, more, BRIGHT);
         end -= int(more.size()) + 1;
     }
-    for (int c = from; c < end; c++) screen.put(c, top, U'─', DIM);
+    drawSoundLine(from, end);
+    if (m && all.size() <= 8) {
+        const string label = Schematic::label(patch, m->id);
+        auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
+        auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
+        plate(fill, small, screen.ox + end * screen.cw - plateWidth(label), screen.oy + top * screen.ch + 5, label, PALETTE[m->is(Kind::MOVER) ? ORANGE : DIM]);
+    }
     for (size_t i = size_t(knobPage) * 8; m && i < all.size() && i < size_t(knobPage + 1) * 8; i++) {
         const Dial& d = m->kind->dials[all[i].dial];
         const Position& p = m->dials[all[i].dial];
-        const int at = int(i % 8), c = LEFT + at % 4 * 14, r = top + 2 + at / 4 * 4;
+        const int at = int(i % 8), c = LEFT + at % 4 * 14, r = top + 2 + at / 4 * 3;
         const bool wire = all[i].follow >= 0;
         if (d.curve == Dial::CHOICE) {
             screen.text(c, r, decode(d.word), AMBER);
@@ -751,12 +778,8 @@ inline void App::drawSlots(const Live& l) {
         screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
         const double amount = slotAmount(all[i]);
         const bool middle = wire || d.low < 0;                             // the bar starts in the middle
-        const int filled = int(std::lround(amount * BAR)), half = BAR / 2, stands = std::min(int(amount * BAR), BAR - 1);
-        for (int x = 0; x < BAR; x++) {
-            bool on = middle ? x >= std::min(stands, half) && x <= std::max(stands, half) : x < filled;
-            screen.put(c + x, r + 1, on ? U'━' : U'─', on ? wire ? ORANGE : BRIGHT : DIM);
-        }
-        if (!wire && !p.follows.empty())                                   // where it is moved to right now
-            screen.put(c + std::min(int(Schematic::standing(patch, *m, all[i].dial, l) * BAR), BAR - 1), r + 1, U'━', ORANGE);
+        const bool moved = !wire && !p.follows.empty();
+        drawDial(c, r, amount, middle, wire ? ORANGE : AMBER, wire ? "-1" : shortNumber(d.low), "", wire ? "1" : shortNumber(d.high),
+                 moved ? Schematic::standing(patch, *m, all[i].dial, l) : -1);
     }
 }

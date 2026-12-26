@@ -2,8 +2,8 @@
 
 slop2 talks to SuperCollider only through the messages below, all of them OSC over
 UDP on the same machine. Whatever understands them can take SuperCollider's
-place. `ui/player.hpp` sends them; `bench/synths.scd` and `bench/transport.scd`
-are the other side.
+place. `ui/player.hpp` and `ui/meters.hpp` send them; `bench/synths.scd`,
+`bench/transport.scd` and `bench/meters.scd` are the other side.
 
 ## To the language side, port 57120
 
@@ -45,6 +45,13 @@ forget and sends them again when it goes on, so each one plays once.
 | --- | --- | --- |
 | `/c_set` | Bus and value in pairs | Where the knobs are. Sent when one is turned, and all of them once a second |
 | `/status` | None | Asks for the load, once a second |
+| `/c_getn` | 15600, 13 | Asks how loud every channel is, and how far the wave below has been written |
+| `/b_getn` | 262143, 0, 512 | Asks for the wave: the last 43 ms, as 512 points |
+| `/c_setn` | 15620, 13 values | How much of each of the 12 channels, and of everything together, is in that wave |
+
+The levels and the wave are only for the screen. It asks for them 25 times a second
+while there is something to see, and 4 times a second otherwise. `slop2Meters`
+measures them, which takes about 1.5% of one core.
 
 Knobs are set on buses 15700 to 15955. `slop2Knobs` smooths them over 12 ms and
 puts them on 16000 to 16255, where the notes read them.

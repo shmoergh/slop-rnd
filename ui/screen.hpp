@@ -58,6 +58,7 @@ struct Font {
         while (pipe && (n = fread(buffer, 1, sizeof buffer, pipe)) > 0) data.append(buffer, n);
         if (pipe) pclose(pipe);
         if (data.size() < 32) die("cannot read font " + path);
+        if (data[0] == 0x36 && data[1] == 0x04) { readOld(data); return; }
         uint32_t head[8];
         memcpy(head, data.data(), 32);
         uint32_t header = head[2], count = head[4], size = head[5];
@@ -75,6 +76,23 @@ struct Font {
             at = end + 1;
         }
     }
+
+private:
+    // The small ones come in an older format: always 8 wide, and with 16-bit characters.
+    void readOld(const string& data) {
+        auto* raw = reinterpret_cast<const uint8_t*>(data.data());
+        const size_t count = raw[2] & 1 ? 512 : 256;
+        width = 8;
+        stride = 1;
+        height = raw[3];
+        size_t at = 4 + count * size_t(height), glyph = 0;
+        for (bool single = true; glyph < count && at + 1 < data.size(); at += 2) {
+            const char32_t c = char32_t(raw[at] | raw[at + 1] << 8);
+            if (c == 0xffff) { glyph++; single = true; }
+            else if (c == 0xfffe) single = false;                  // characters made of several from here on
+            else if (single) glyphs[c].assign(raw + 4 + glyph * size_t(height), raw + 4 + (glyph + 1) * size_t(height));
+        }
+    }
 };
 
 class Screen {
@@ -84,7 +102,9 @@ public:
 
     Screen()
         : regular("/usr/share/consolefonts/Uni2-Terminus28x14.psf.gz"),
-          bold("/usr/share/consolefonts/Uni2-TerminusBold28x14.psf.gz") {
+          bold("/usr/share/consolefonts/Uni2-TerminusBold28x14.psf.gz"),
+          tiny("/usr/share/consolefonts/Uni2-Terminus16.psf.gz"),
+          tinyBold("/usr/share/consolefonts/Uni2-TerminusBold16.psf.gz") {
         int fd = open("/dev/fb0", O_RDWR);
         if (fd < 0) die("/dev/fb0");
         fb_var_screeninfo var{};
@@ -166,6 +186,14 @@ public:
         }
     }
 
+    // Letters of 8 x 16, on a canvas or on the text.
+    void small(Canvas& canvas, int x, int y, const string& s, uint32_t ink, bool isBold) const {
+        write(s, x, y, isBold ? tinyBold : tiny, [&](int i, int j) { canvas.fill(i, j, 1, 1, ink); });
+    }
+    void small(int x, int y, const string& s, uint32_t ink, bool isBold) {
+        write(s, x, y, isBold ? tinyBold : tiny, [&](int i, int j) { mark(i, j, ink, true); });
+    }
+
     int wide() const { return width; }
     int tall() const { return height; }
 
@@ -213,6 +241,16 @@ public:
     }
 
 private:
+    template <class Dot> static void write(const string& s, int x, int y, const Font& font, const Dot& dot) {
+        for (char32_t c : decode(s)) {
+            auto it = font.glyphs.find(c);
+            if (it == font.glyphs.end()) it = font.glyphs.find(U'?');
+            for (int j = 0; j < font.height; j++)
+                for (int i = 0; i < font.width; i++) if (it->second[size_t(j * font.stride + i / 8)] >> (7 - i % 8) & 1) dot(x + i, y + j);
+            x += font.width;
+        }
+    }
+
     struct Mark { uint16_t at; bool over; uint32_t colour; };
 
     void mark(int x, int y, uint32_t colour, bool over) {
@@ -266,7 +304,7 @@ private:
         }
     }
 
-    Font regular, bold;
+    Font regular, bold, tiny, tinyBold;
     int width, height, pitch, coverFrom = 0, coverTo = 0, shownScanRow = -1;
     uint32_t* pixels;
     int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines

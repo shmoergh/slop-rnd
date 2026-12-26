@@ -93,10 +93,12 @@ inline Wave readWave(const std::string& path, bool all) {
 // A sample as a landscape: time from left to right, low notes in front.
 struct Landscape {
     static constexpr int COLUMNS = 370, ROWS = 22;
-    double seconds = 0;
+    double seconds = 0, top = 14000;           // top: the highest note, the lowest is LOW
+    static constexpr double LOW = 50;
     std::vector<float> heights = std::vector<float>(size_t(COLUMNS * ROWS));   // 0 to 1, row by row
     std::vector<float> peaks = std::vector<float>(size_t(COLUMNS));            // the loudness
 
+    float peak(double u) const { return peaks[size_t(std::clamp(int(u * COLUMNS), 0, COLUMNS - 1))]; }
     float at(int column, int row) const { return heights[size_t(row * COLUMNS + column)]; }
 
     static Landscape of(const Wave& w) {
@@ -108,7 +110,7 @@ struct Landscape {
         while (size < 2048 && size < n / COLUMNS * 2) size *= 2;
         std::vector<std::complex<float>> f(size);
         float highest = 1e-6f, loudest = 1e-6f;
-        const double low = 50, top = std::min(14000.0, w.rate * .45);
+        const double low = LOW, top = l.top = std::min(14000.0, w.rate * .45);
         for (int c = 0; c < COLUMNS; c++) {
             const size_t from = n * size_t(c) / COLUMNS, to = std::max(from + 1, n * size_t(c + 1) / COLUMNS);
             for (size_t i = from; i < to && i < n; i++) l.peaks[size_t(c)] = std::max(l.peaks[size_t(c)], std::fabs(w.signal[i]));

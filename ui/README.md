@@ -11,6 +11,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `language.hpp` | Reads the [language](../docs/language.md) and makes patterns of it |
 | `patch.hpp` | Reads, writes and changes the `synth` blocks: modules, knobs and wires |
 | `schematic.hpp` | Draws them |
+| `details.hpp` | The colours, a canvas, and small things to draw: stripes, plates, signs |
 | `live.hpp` | The eight knobs, and how they reach notes that already sound |
 | `player.hpp` | Sends the notes to SuperDirt, 120 ms ahead of time, from its own thread; pauses, stops |
 | `editor.hpp` | The text: cursor, selection, brackets in pairs, undo |
@@ -23,12 +24,17 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `menus.hpp` | The bars at the top and the bottom of every page |
 | `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
 | `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
+| `finder.hpp` | What surrounds the code: levels, stripes, corners; and the dials |
+| `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 
 A part is a name at the left edge with the lines indented under it. Bright is the
-part you are in, amber is playing, dim is muted or not started.
+part you are in, amber is playing, dim is muted or not started. The bar at the left
+of a playing part shows how loud it is, up to -6 dB. A muted part has stripes. The
+part you are in has corners around it, and says `CHANGED` until you run it again.
+The line above the panel is the sound that comes out.
 
 | | Keyboard on the Pi | From a terminal |
 | --- | --- | --- |
