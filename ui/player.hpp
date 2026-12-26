@@ -37,8 +37,15 @@ struct Arrival {
     std::map<std::string, Part> parts;
     std::vector<std::shared_ptr<const Patch>> synths;
     std::map<int, double> knobs;
+    std::map<std::string, Change> scene;       // what the scene it is in does to its parts
     double tempo = 0;                          // 0: as it is
     bool fromStart = false;                    // from its first bar, or on with the count
+};
+
+// Another scene: the parts that play in it, and what it does to them.
+struct Cue {
+    std::map<std::string, Arrival::Part> parts;
+    std::map<std::string, Change> changes;
 };
 
 class Player {
@@ -68,7 +75,7 @@ public:
 
     void play(const std::string& name, const Pattern& pattern, int run, bool once = false) {
         std::lock_guard<std::mutex> hold(lock);
-        if (halted == STOPPED) parts.clear();  // the others only come back with start()
+        if (halted == STOPPED) { parts.clear(); scene.clear(); }       // the others only come back with start()
         if (halted == PAUSED) goOn();
         if (!playing()) restart();
         Part& p = parts[name];
@@ -85,6 +92,7 @@ public:
         std::lock_guard<std::mutex> hold(lock);
         const bool live = playing() && halted == PLAYING;
         coming.reset();
+        cued.reset();
         toBuild.clear();
         std::map<std::string, std::shared_ptr<const Patch>> next;
         for (auto& p : a.synths) {
@@ -123,6 +131,40 @@ public:
     double due() const {
         std::lock_guard<std::mutex> hold(lock);
         return !coming ? arrivedAt : halted == PLAYING ? timeOf(coming->at) : 1e18;
+    }
+
+    // From the next bar on, only these parts play. The others go on in silence, so
+    // that they are at the right place when they come back. A part that is there
+    // already stays as it is. From silence or a stop, it starts right away.
+    void cue(Cue c) {
+        std::lock_guard<std::mutex> hold(lock);
+        if (coming) return;
+        cued.reset();
+        if (halted == STOPPED || !playing()) {
+            restart();
+            enter(c);
+        } else {
+            if (halted == PAUSED) goOn();
+            const double ready = std::max(now() + AHEAD + 0.01, builtAt + 0.15);      // building takes a moment
+            Frac at = Frac(asked.floor());
+            while (at < asked || timeOf(at) < ready) at = at + 1;
+            cued = std::make_unique<Cued>(Cued{std::move(c), at});
+        }
+        wake.notify_all();
+    }
+    void uncue() {
+        std::lock_guard<std::mutex> hold(lock);
+        cued.reset();
+    }
+    // When the last cue() is heard.
+    double cueDue() const {
+        std::lock_guard<std::mutex> hold(lock);
+        return !cued ? cuedAt : halted == PLAYING ? timeOf(cued->at) : 1e18;
+    }
+    // What a scene does to its parts, from now on.
+    void sceneChanges(std::map<std::string, Change> all) {
+        std::lock_guard<std::mutex> hold(lock);
+        scene = std::move(all);
     }
 
     // Another pattern for a part, also while it waits in a pause or a stop.
@@ -175,6 +217,8 @@ public:
         std::lock_guard<std::mutex> hold(lock);
         halted = STOPPED;
         if (coming) settleIn();                // it is what start() plays then
+        if (cued) enter(cued->all);
+        cued.reset();
         for (auto it = parts.begin(); it != parts.end();) it = it->second.last != INT64_MAX ? parts.erase(it) : std::next(it);
         originBar = asked = 0;
         holds.clear();
@@ -304,6 +348,11 @@ private:
     std::vector<std::shared_ptr<const Patch>> toBuild;
     double arrivedAt = 0, nextBuild = 0;
 
+    struct Cued { Cue all; Frac at; };         // the next scene, until its bar
+    std::unique_ptr<Cued> cued;
+    double cuedAt = 0;
+    std::map<std::string, Change> scene;       // what the one that plays does to its parts
+
     mutable std::mutex lock, busLock;
     std::condition_variable wake;
     std::map<std::string, Part> parts;
@@ -375,11 +424,26 @@ private:
             if (p.second.orbit < 0) p.second.orbit = int(taken.size()) % int(ORBITS);
         }
         parts = std::move(next);
+        scene = coming->all.scene;
         for (auto& p : coming->patches) patches[p.first] = p.second;
         for (auto& k : coming->all.knobs) knobs.put(k.first, k.second);
         if (coming->all.tempo > 0) speed = coming->all.tempo / 240;
         holds.clear();
         coming.reset();
+    }
+
+    void enter(const Cue& c) {
+        for (auto& p : parts) p.second.muted = !c.parts.count(p.first);
+        for (auto& p : c.parts) {
+            if (parts.count(p.first)) continue;
+            const int orbit = freeOrbit();
+            Part& mine = parts[p.first];
+            mine.pattern = p.second.pattern;
+            mine.run = p.second.run;
+            mine.orbit = orbit;
+        }
+        scene = c.changes;
+        cuedAt = timeOf(asked);
     }
 
     double timeOf(Frac bar) const { return origin + (bar - originBar).value() / speed; }
@@ -423,16 +487,19 @@ private:
             double t = now();
             if (!toBuild.empty() && t >= nextBuild) buildNext();
             if (coming && asked >= coming->at) { settleIn(); if (!playing()) continue; }
+            if (cued && asked >= cued->at) { enter(cued->all); cued.reset(); }
             // After a long pause, such as a stopped process, go on from here.
             if (timeOf(asked) < t - 0.5) { origin = t; originBar = asked; }
             Frac until = barAt(t + AHEAD);
             if (coming) until = std::min(until, coming->at);
+            if (cued) until = std::min(until, cued->at);
             if (asked < until) {
                 Span span{asked, until};
                 asked = until;
                 std::map<std::string, Part> current = parts;
                 Patches known = patches;
                 const std::map<int, Hold> held = holds;
+                const std::map<std::string, Change> changes = scene;
                 std::vector<Hit> hit;
                 double start = origin, rate = speed;
                 Frac startBar = originBar;
@@ -448,10 +515,12 @@ private:
                         Span mine{span.begin, std::min(span.end, Frac(p.second.last == INT64_MAX ? span.end.floor() + 1 : p.second.last))};
                         Events events;
                         Pattern pattern = p.second.pattern;
+                        const auto here = changes.find(p.first);
+                        if (here != changes.end()) pattern = here->second(pattern);
                         for (auto& h : held) if (h.second.part.empty() || h.second.part == p.first) pattern = h.second.change(pattern);
                         try { events = pattern(mine); }
-                        catch (const TooMuch&) {               // what a key does never takes the part away
-                            if (held.empty()) throw;
+                        catch (const TooMuch&) {               // what a key or a scene does never takes the part away
+                            if (held.empty() && here == changes.end()) throw;
                             budget = 5000;
                             events = p.second.pattern(mine);
                         }
@@ -478,7 +547,7 @@ private:
                 if (fresh.size() < 4000) fresh.insert(fresh.end(), lit.begin(), lit.end());
                 if (!lit.empty() || !bad.empty()) { ssize_t ignored = write(news[1], "x", 1); (void)ignored; }
             }
-            if (coming && asked >= coming->at) continue;       // the rest of this time is for the new ones
+            if ((coming && asked >= coming->at) || (cued && asked >= cued->at)) continue;       // the rest of this time is for the new ones
             wake.wait_for(hold, std::chrono::duration<double>(STEP));
         }
     }

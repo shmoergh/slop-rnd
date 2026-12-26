@@ -89,6 +89,11 @@ inline void App::evaluate(const Text& t, bool quietly) {
         Program p = Compiler::compile(plainLines(t));
         settle();
         if (p.tempo > 0) player.tempo(p.tempo);
+        if (p.scene) {
+            if (!quietly) startScene(t, p);
+            else if (p.scene->name == scene) { player.sceneChanges(changesOf(*p.scene)); known[nameOf(t)] = t; }
+            return;
+        }
         if (p.key) { say(decode("F" + std::to_string(p.key->number)) + U" is ready"); return; }
         if (p.patch) {
             player.synth(measured(*p.patch));
@@ -106,7 +111,7 @@ inline void App::evaluate(const Text& t, bool quietly) {
         keepSent(t, p.part, ++runs);
         if (quietly) player.change(p.part, p.pattern, runs);
         else {
-            if (player.state() == Player::STOPPED) playing.clear();    // it does the same
+            if (player.state() == Player::STOPPED) { playing.clear(); scene.clear(); }      // it does the same
             player.play(p.part, p.pattern, runs);
         }
         known[p.part] = t;
@@ -237,6 +242,7 @@ inline void App::stopAll() {
     for (const Text& t : waiting) messages.erase(t);
     waiting.clear();
     player.stop();
+    if (cueing) enterScene();                 // it is what plays next
     lights.clear();
     hits.clear();
     since = 0;
@@ -256,31 +262,34 @@ inline void App::playPause() {
         std::vector<Text> all;
         Block b;
         for (int i = 0; i < int(lines.size()); i++)
-            if (blockAt(i, b) && b.first == i && nameOf(lines[i]).compare(0, 4, "key ") != 0) all.push_back(blockText(b));
+            if (blockAt(i, b) && b.first == i && nameOf(lines[i]).compare(0, 4, "key ") != 0 && sceneOf(lines[i]).empty()) all.push_back(blockText(b));
         for (const Text& t : all) if (partOf(t).empty()) evaluate(t);
-        for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
-        if (playing.empty()) say(U"there is no part to play yet");
+        const auto scenes = sceneList();
+        if (!scenes.empty()) goScene(scenes[0].second);        // with scenes, a piece starts with the first
+        else for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
+        if (playing.empty() && scenes.empty()) say(U"there is no part to play yet");
     }
 }
 
 // ---- back to safety
 
-// "kick", "synth hauler", "key 3" or "tempo"
+// "kick", "synth hauler", "scene drop", "key 3" or "tempo"
 inline string App::nameOf(const Text& block) {
     const string part = partOf(block);
     if (!part.empty()) return part;
     std::istringstream in(plain(block.substr(0, block.find(U'\n'))));
     string word, second;
     in >> word >> second;
+    if (word == "scene") second = sceneOf(block.substr(0, block.find(U'\n')));
     return word == "tempo" ? word : word + " " + second;
 }
 
 // Call before a change, and now and then: remembers what has played long enough.
 inline void App::settle() {
     if (playing.empty() || player.state() != Player::PLAYING || player.bar() - since < 8) return;
-    safe = {known, playing, player.tempo()};
+    safe = {known, playing, player.tempo(), scene};
     for (auto it = safe.code.begin(); it != safe.code.end();)          // only what sounds, and what it needs
-        it = it->first == "tempo" || it->first.compare(0, 6, "synth ") == 0 || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
+        it = it->first == "tempo" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
 }
 
 inline void App::replaceBlock(const Block& b, const Text& t) {
@@ -301,6 +310,8 @@ inline void App::backToSafety() {
     dirtyKnob = false;
     while (!keysDown.empty()) letGo(keysDown.begin()->first);
     soloPart.clear();
+    player.uncue();
+    cueing.reset();
     for (auto& code : back.code) {
         bool found = false;
         Block b;
@@ -325,7 +336,14 @@ inline void App::backToSafety() {
     Block b;
     for (int i = 0; i < int(lines.size()); i++)
         if (blockAt(i, b) && b.first == i && back.code.count(nameOf(lines[i]))) all.push_back(blockText(b));
-    for (const Text& t : all) if (partOf(t).empty()) evaluate(t);
+    std::map<string, Change> changes;
+    scene = back.scene;
+    for (const Text& t : all) {
+        if (!partOf(t).empty()) continue;
+        if (sceneOf(t.substr(0, t.find(U'\n'))).empty()) { evaluate(t); continue; }
+        try { changes = changesOf(*Compiler::compile(plainLines(t)).scene); known[nameOf(t)] = t; } catch (const Mistake&) {}
+    }
+    player.sceneChanges(changes);
     for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
     for (auto& p : back.playing) { playing[p.first] = p.second; player.mute(p.first, p.second); }
     since = player.bar();
@@ -367,6 +385,7 @@ inline double App::nextLight() const {
     }
     if (page == SOUND_PAGE) for (const Hit& h : hits) if (h.start > drawn) next = std::min(next, h.start);
     if (loading) next = std::min(next, player.due());
+    if (cueing) next = std::min(next, player.cueDue());
     return next;
 }
 

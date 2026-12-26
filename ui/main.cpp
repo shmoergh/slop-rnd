@@ -98,7 +98,8 @@ int main(int argc, char** argv) {
         tcsetattr(0, TCSANOW, &raw);
         printf("\033[2J\033[HWhat you type here goes to the slop2 screen.\r\n\r\n"
                "Ctrl+E run    Ctrl+T mute   Ctrl+P play and pause   Ctrl+K stop   Ctrl+R back to safety\r\n"
-               "Ctrl+Z undo   Ctrl+Y redo   Ctrl+O sound   Ctrl+N scan   F2 to F12 your own keys\r\n"
+               "Ctrl+Z undo   Ctrl+Y redo   Ctrl+O sound   Ctrl+N scan   Ctrl+F files   Ctrl+S keep a take\r\n"
+               "F2 to F12 scenes and your own keys\r\n"
                "\r\n"
                "Leave with Ctrl+B, then D.\r\n");
         fflush(stdout);

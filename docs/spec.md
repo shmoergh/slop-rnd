@@ -142,7 +142,7 @@ bass
 - Where a knob was left is saved in the piece: `lpf knob 1 200 to 4000 at 900`.
 - A knob without a job does nothing. *Proposed.*
 
-### Scenes **[film]**
+### Scenes *Exists*
 
 ```
 scene intro

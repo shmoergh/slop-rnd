@@ -143,6 +143,7 @@ public:
             }
             if (dirtyKnob && now() - lastKnobRun > 0.04) runKnob();
             if (loading && now() >= player.due()) land();
+            if (cueing && now() >= player.cueDue()) enterScene();
         }
         save();
     }
@@ -236,9 +237,9 @@ private:
     void playPause();
     void stopAll();
 
-    // The code of everything that is known to the sound, by part, "synth NAME"
-    // or "tempo". The last one that played for 8 bars is the safe one.
-    struct Version { std::map<string, Text> code; std::map<string, bool> playing; double tempo = 0; };
+    // The code of everything that is known to the sound, by part, "synth NAME",
+    // "scene NAME" or "tempo". The last one that played for 8 bars is the safe one.
+    struct Version { std::map<string, Text> code; std::map<string, bool> playing; double tempo = 0; string scene; };
     std::map<string, Text> known;
     Version safe;
     double since = 0;                         // the bar of the last change
@@ -282,7 +283,8 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 27;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, SCENES_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
 
     // One use of a knob in the code.
@@ -291,6 +293,36 @@ private:
     bool writePlaces(int knob, bool undoable);
     void takePlaces(int from = 0, int to = INT32_MAX);
     void turnKnob(int knob, double place);
+
+    // ---- scenes, see scenes.hpp
+
+    string scene;                             // the one that plays
+    // The next one, until the bar where it starts.
+    struct Cueing {
+        string scene;
+        Text text;
+        std::vector<string> parts;
+        std::map<string, Text> known;
+        std::map<string, std::vector<string>> uses;
+        double since = 0;
+    };
+    std::unique_ptr<Cueing> cueing;
+    struct Pad { string scene; int line, key, x, y, w, h; };
+
+    static string sceneOf(const Text& t);
+    std::vector<std::pair<string, int>> sceneList() const;     // and the line where each starts
+    static std::map<string, Change> changesOf(const Scene& s);
+    void goScene(int at);
+    void startScene(const Text& t, const Program& p);
+    void enterScene();
+    double cueAmount() const;
+    std::vector<Pad> pads();
+    bool padsShown() const {
+        Block b;
+        return view == SCENES_VIEW || (view == PART && blockAt(line, b) && !sceneOf(lines[size_t(b.first)]).empty());
+    }
+    void tapPad(int x, int y);
+    void drawPads();
 
     // ---- the squares at the right, each next to a knob
 
@@ -570,6 +602,7 @@ private:
         string piece, label;
         std::vector<Text> lines;
         Playing playing;
+        string scene;
         std::map<string, Text> known;
         std::map<string, std::vector<string>> uses;
         std::map<Text, Message> messages;
@@ -577,14 +610,14 @@ private:
         double since = 0;
     };
     std::unique_ptr<Loading> loading;
-    struct Before { string piece, code; Playing playing; };
+    struct Before { string piece, code; Playing playing; string scene; };
     std::unique_ptr<Before> before;           // what undo brings back
 
     void findPiece();
     void listPieces();
     void keepTake();
     void bring(const Choice& c);
-    void arriveWith(const string& name, const string& code, const Playing& state, const string& label);
+    void arriveWith(const string& name, const string& code, Playing state, string itsScene, const string& label);
     void land();
     void takeBack();
     void newPiece();
@@ -636,6 +669,7 @@ private:
 #include "code_page.hpp"
 #include "connect.hpp"
 #include "panel.hpp"
+#include "scenes.hpp"
 #include "sound_page.hpp"
 #include "scan_page.hpp"
 #include "files_page.hpp"

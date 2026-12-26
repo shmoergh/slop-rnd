@@ -37,6 +37,9 @@ long note is heard within 20 ms, measured. No dropouts while turning.
 
 ### 2. Scenes
 
+**Built on 2026-12-26, waiting for your four scenes.** Switching twelve times on the
+Pi gave no dropouts.
+
 - **Me:** `scene` in the language and on the keys, how a coming scene is shown.
 - **You:** turn a piece of yours into four scenes.
 

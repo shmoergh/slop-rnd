@@ -217,9 +217,9 @@ inline void App::fingerFrame() {
             press(std::clamp((column - LEFT) / 11, 0, 4));
             return;
         }
-        if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= 34) {
+        if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= PANEL_TABS - 2) {
             finger.ours = false;
-            view = column < 41 ? PART : column < 49 ? KNOBS_VIEW : KEYS_VIEW;
+            view = column < PANEL_TABS + 6 ? PART : column < PANEL_TABS + 14 ? KNOBS_VIEW : column < PANEL_TABS + 21 ? KEYS_VIEW : SCENES_VIEW;
             return;
         }
         if (!panel && row > knobTop() && view == KEYS_VIEW) {
@@ -228,6 +228,11 @@ inline void App::fingerFrame() {
             touchedKey = slot + 2;
             if (slot == 11) nextLayout();
             else playKey(touchedKey, true);
+            return;
+        }
+        if (!panel && row > knobTop() && padsShown()) {
+            finger.ours = false;
+            tapPad(finger.x, finger.y);
             return;
         }
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
@@ -475,6 +480,8 @@ inline void App::draw() {
             auto it = playing.find(part);
             const string synth = synthOf(lines[b.first]);
             bool on = it != playing.end() && !it->second && state != Player::STOPPED;
+            const string itsScene = sceneOf(lines[b.first]);
+            if (!itsScene.empty()) on = (itsScene == scene && !playing.empty() && state != Player::STOPPED) || (cueing && cueing->scene == itsScene);
             colour = on || synths.count(synth) || nameOf(lines[b.first]).compare(0, 4, "key ") == 0 ? AMBER : DIM;
             if (inBlock && b.first == current.first) colour = BRIGHT;
         }

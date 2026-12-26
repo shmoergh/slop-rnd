@@ -256,6 +256,7 @@ private:
         string word, second, third;
         in >> word >> second >> third;
         if (s.compare(0, 6, "synth ") == 0 && !second.empty() && second[0] != '#') return true;
+        if (s.compare(0, 6, "scene ") == 0 && !second.empty() && second[0] != '#' && third.empty()) return true;
         if (s.compare(0, 4, "key ") == 0 && third == "hold") return true;
         size_t from = s.find_first_not_of(' ');
         return from != string::npos && BLOCKS.count(s.substr(from, s.find_first_of(" :", from) - from)) && s.find(": ") == string::npos;

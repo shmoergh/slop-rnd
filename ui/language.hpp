@@ -14,13 +14,21 @@
 // What a line such as "key 3 mute bass" makes F3 do.
 struct Key {
     int number = 0;                            // 2 to 12
-    std::string action;                        // mute, solo, run, hold, tap, type, play or stop
-    std::string part;                          // the part it is about, or the text to type. Empty for all.
+    std::string action;                        // mute, solo, run, scene, hold, tap, type, play or stop
+    std::string part;                          // the part or scene it is about, or the text to type. Empty for all.
     Change hold;                               // what happens to the parts while it is held
+};
+
+// "scene drop": the parts that play in it, and what it does to them.
+struct Scene {
+    struct Part { std::string name; int line = 0, column = 0; bool changes = false; Change change; };
+    std::string name;
+    std::vector<Part> parts;
 };
 
 struct Program {
     std::shared_ptr<const Key> key;
+    std::shared_ptr<const Scene> scene;
     std::string part;                          // empty for a tempo or a synth
     std::shared_ptr<const Patch> patch;        // a synth
     double tempo = 0;                          // beats per minute, 0 when not given
@@ -467,6 +475,7 @@ public:
             return c.out;
         }
         if (first < code.size() && code[first].compare(0, 4, "key ") == 0 && partName(code[first]).empty()) return c.key(first);
+        if (first < code.size() && code[first].compare(0, 6, "scene ") == 0 && partName(code[first]).empty()) return c.scene(first);
         for (std::string& l : c.code) c.clean(l);
         return c.program();
     }
@@ -477,7 +486,7 @@ public:
         while (i < line.size() && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z') || line[i] == '_' ||
                                    (i && ((line[i] >= '0' && line[i] <= '9') || line[i] == '-')))) i++;
         std::string name = line.substr(0, i);
-        if (name == "tempo" || name == "synth" || (name == "key" && i + 1 < line.size() && line[i] == ' ' && line[i + 1] != '#') || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
+        if (name == "tempo" || name == "synth" || ((name == "key" || name == "scene") && i + 1 < line.size() && line[i] == ' ' && line[i + 1] != '#') || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
         size_t rest = line.find_first_not_of(' ', i);
         return rest == std::string::npos || line[i] == ':' || line[rest] == '#' ? name : "";
     }
@@ -554,10 +563,74 @@ private:
         return out;
     }
 
+    // Far down, so that the lines of a key or a scene are never taken for lines of a part.
+    static constexpr int DOWN = 1000;
+    void moveDown() {
+        for (std::string& l : code) clean(l);
+        code.insert(code.begin(), size_t(DOWN), "");
+    }
+
+    // scene drop, and under it the parts, each with what is different in this scene
+    Program scene(size_t first) {
+        moveDown();
+        auto s = std::make_shared<Scene>();
+        size_t n = size_t(DOWN) + first;
+        try {
+            const std::string head = code[n];
+            const size_t from = std::min(head.find_first_not_of(' ', 5), head.size()), to = std::min(head.find_first_of(" :", from), head.size());
+            s->name = head.substr(from, to - from);
+            if (s->name.empty()) fail("a scene needs a name, like: scene drop", int(n), 0);
+            if (!std::all_of(s->name.begin(), s->name.end(), [](char c) { return isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; }))
+                fail("a scene's name has only letters and digits, like: scene drop", int(n), from);
+            seed = 0;
+            for (char c : s->name) seed = (seed * 31 + c) % 1000003;
+            seed *= 1000;
+            const size_t rest = head.find_first_not_of(' ', to);
+            if (rest != std::string::npos && head[rest] != ':') fail("a scene has one word for a name, and its parts on the lines below", int(n), rest);
+            if (rest != std::string::npos && players(*s, int(n), rest + 1) < head.size()) fail("write this part on a line of its own", int(n), rest + 1);
+            size_t indent = 0;
+            for (n++; n < code.size();) {
+                const std::string l = code[n];
+                if (l.empty()) { n++; continue; }
+                const size_t here = l.find_first_not_of(' ');
+                if (!indent) indent = here;
+                if (!here || here != indent) fail("this line should start under the one above it", int(n), here);
+                Line own;
+                own.word = "scene";
+                own.line = int(n);
+                const size_t before = s->parts.size(), colon = players(*s, int(n), here);
+                if (colon < l.size() && l.find_first_not_of(' ', colon + 1) != std::string::npos) own.under.push_back(readLine(int(n), colon + 1));
+                n++;
+                while (n < code.size() && code[n].empty()) n++;
+                const size_t deeper = n < code.size() ? code[n].find_first_not_of(' ') : 0;
+                if (deeper > indent) for (Line& u : readLines(n, deeper)) own.under.push_back(u);
+                if (own.under.empty()) continue;
+                const Change change = together(own);
+                for (size_t i = before; i < s->parts.size(); i++) { s->parts[i].changes = true; s->parts[i].change = change; }
+            }
+            if (s->parts.empty()) fail("say which parts play, each on a line under it, indented", DOWN + int(first), 0);
+        } catch (Mistake& m) { m.line -= m.line >= DOWN ? DOWN : 0; throw; }
+        out.scene = s;
+        return out;
+    }
+
+    // Reads names of parts up to the end of the line or a colon, and says where that is.
+    size_t players(Scene& s, int n, size_t at) const {
+        const std::string& l = code[size_t(n)];
+        for (;;) {
+            at = std::min(l.find_first_not_of(' ', at), l.size());
+            if (at == l.size() || l[at] == ':') return at;
+            const size_t to = std::min(l.find_first_of(" :", at), l.size());
+            const std::string name = l.substr(at, to - at);
+            if (partName(name) != name) fail(s.parts.empty() ? "a scene has the names of parts under it, not " + name : "to change " + s.parts.back().name + " here, put that on the next line, further in", n, at);
+            for (const Scene::Part& p : s.parts) if (p.name == name) fail(name + " is in this scene already", n, at);
+            s.parts.push_back({name, n - DOWN, int(at), false, nullptr});
+            at = to;
+        }
+    }
+
     // key 3 mute bass
     Program key(size_t first) {
-        // Far down, so that these lines are never taken for lines of a part.
-        const int DOWN = 1000;
         const std::string head = code[first].substr(0, code[first].find(" type ") != std::string::npos ? std::string::npos : comment(code[first]));
         std::istringstream in(head);
         std::string word, number, action, what, more;
@@ -569,7 +642,7 @@ private:
         k->number = int(n.number);
         k->action = action;
         k->part = what;
-        static const std::set<std::string> PARTS = {"mute", "solo", "run"}, ALONE = {"play", "stop"};
+        static const std::set<std::string> PARTS = {"mute", "solo", "run", "scene"}, ALONE = {"play", "stop"};
         if (action == "type") {
             const size_t at = head.find(" type ");
             k->part = at == std::string::npos ? "" : head.substr(at + 6);
@@ -577,13 +650,11 @@ private:
         } else if (action == "tap") {
             if (what != "tempo") fail("tap goes with tempo: key 3 tap tempo", int(first), place(action));
         } else if (PARTS.count(action)) {
-            if (what.empty()) fail(action + " needs the name of a part, like: key 3 " + action + " bass", int(first), place(action));
+            if (what.empty()) fail(action == "scene" ? "say which scene, like: key 3 scene drop" : action + " needs the name of a part, like: key 3 " + action + " bass", int(first), place(action));
         } else if (action != "hold" && !ALONE.count(action))
-            fail((action.empty() ? "say what this key does" : "a key can't " + action) + std::string(". It can: mute, solo, run, hold, tap tempo, type, play, stop"), int(first), place(action));
+            fail((action.empty() ? "say what this key does" : "a key can't " + action) + std::string(". It can: mute, solo, run, scene, hold, tap tempo, type, play, stop"), int(first), place(action));
         if (action != "type" && !more.empty()) fail("I don't expect " + more + " here", int(first), place(more));
-        std::vector<std::string> padded(size_t(DOWN), "");
-        for (std::string l : code) { clean(l); padded.push_back(l); }
-        code = padded;
+        moveDown();
         size_t at = size_t(DOWN) + first + 1;
         while (at < code.size() && code[at].empty()) at++;
         try {

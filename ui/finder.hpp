@@ -44,6 +44,16 @@ inline void App::drawAround(const Block* current) {
             }
         }
 
+        // The scene that plays, and how close the next one is
+        const string its = sceneOf(lines[size_t(b.first)]);
+        if (!its.empty() && first >= scroll) {
+            if (cueing && cueing->scene == its) {
+                screen.box(547, y(first) + 13, 189, 1, PALETTE[DIM]);
+                screen.box(547, y(first) + 11, int(189 * cueAmount()), 5, PALETTE[BRIGHT]);
+            } else if (its == scene && it == playing.end() && !playing.empty() && state != Player::STOPPED)
+                plate(fill, small, 720 - plateWidth("PLAYS"), y(first) + 5, "PLAYS", PALETTE[AMBER]);
+        }
+
         // Light that runs down through it
         const int up = y(first) - 3, down = y(next) + 3, left = 29;
         int right = 779;                       // or left of the squares, when a corner would be under one

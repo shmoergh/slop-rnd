@@ -154,6 +154,35 @@ bass
 - `lpf`, `res`, `hpf`, `bpf`, `gain` and the modules of your sounds move notes that
   already sound. Everything else changes with the next note.
 
+## Scenes
+
+A scene names the parts that play. Lines under a part apply only in that scene:
+
+```
+scene intro
+  hats
+  stabs
+    lpf 400
+
+scene drop
+  kick hats
+  bass: gain * 1.1
+  stabs
+```
+
+- Run a scene, tap its pad under `scenes`, or press its key. It starts at the next
+  bar, and until then a line fills up. Pressing another one in the meantime takes its
+  place.
+- The first scene gets F2, the next one F3 and so on. A key with
+  [another job](#keys) is skipped. `key 9 scene drop` puts one on a key of your choice.
+- A part is written once. Change the bass and run it, and it is changed in every scene.
+- The other parts go on in silence, so they are at the right place when they return.
+- After it has started you can mute and unmute as always. Starting the scene again
+  puts it back.
+- A scene that you change counts from when you run it.
+- `play` starts a piece that has scenes with the first one.
+- Several parts can share a line. What is under that line is for all of them.
+
 ## Keys
 
 F2 to F12 are yours. Their jobs are part of the piece:
@@ -172,6 +201,7 @@ key 6 type [~ cp]*2
 | `mute kick` | Mutes the part and brings it back; starts it when it isn't playing |
 | `solo bass` | Only this part; again for all |
 | `run bass` | Runs it as it is written now |
+| `scene drop` | Starts that scene |
 | `hold` | The lines under it apply while the key is down; `hold bass` for one part |
 | `tap tempo` | From the third tap on, and writes it into the code |
 | `type [~ cp]*2` | Types that at the cursor |

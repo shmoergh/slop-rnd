@@ -32,7 +32,7 @@ inline void App::listPieces() {
 inline void App::keepTake() {
     if (dirtyKnob) runKnob();
     const size_t before = shelf.takes(piece).size();
-    const int number = shelf.keep(piece, codeText(), playing);
+    const int number = shelf.keep(piece, codeText(), playing, scene);
     if (!number) { say(U"the card can't be written"); return; }
     say(shelf.takes(piece).size() > before ? U"kept as take " + decode(std::to_string(number)) : U"nothing changed since take " + decode(std::to_string(number)));
     if (page != FILES_PAGE) return;
@@ -45,20 +45,21 @@ inline void App::bring(const Choice& c) {
     const string path = c.take ? shelf.path(c.piece, c.take) : shelf.path(c.piece);
     if (!Shelf::there(path)) { say(U"it is not there any more"); listPieces(); choice = {piece, 0}; return; }
     Playing state;
+    string itsScene;
     string code = Shelf::read(path);
-    if (c.take) code = Shelf::open(code, state);
+    if (c.take) code = Shelf::open(code, state, &itsScene);
     else {                                    // it comes back as it was left, muted parts too
         const std::vector<Shelf::Take> all = shelf.takes(c.piece);
-        for (auto t = all.rbegin(); t != all.rend(); ++t) if (t->code == code) { state = t->playing; break; }
+        for (auto t = all.rbegin(); t != all.rend(); ++t) if (t->code == code) { state = t->playing; itsScene = t->scene; break; }
     }
-    arriveWith(c.piece, code, state, c.take ? "take " + std::to_string(c.take) : c.piece);
+    arriveWith(c.piece, code, state, itsScene, c.take ? "take " + std::to_string(c.take) : c.piece);
 }
 
 inline void App::newPiece() {
     char tempo[32];
     snprintf(tempo, sizeof tempo, "%g", std::round(player.tempo() * 10) / 10);
     const string name = shelf.freshName();
-    arriveWith(name, "tempo " + string(tempo) + "\n\nkick: bd*4\n", {}, name);
+    arriveWith(name, "tempo " + string(tempo) + "\n\nkick: bd*4\n", {}, "", name);
 }
 
 // Undo on this page: what is on its way does not come, or what was there comes back.
@@ -67,14 +68,14 @@ inline void App::takeBack() {
     if (loading) return;                      // too late, its first notes are sent
     if (!before) { say(U"nothing was loaded yet"); return; }
     const Before b = *before;
-    arriveWith(b.piece, b.code, b.playing, b.piece == piece ? "what was there" : b.piece);
+    arriveWith(b.piece, b.code, b.playing, b.scene, b.piece == piece ? "what was there" : b.piece);
 }
 
 // Reads all of it now, so that nothing has to be done at the bar. "state" says
-// which parts play, and without any all of them do.
-inline void App::arriveWith(const string& name, const string& code, const Playing& state, const string& label) {
+// which parts play. Without any, that is the first scene, or all of them.
+inline void App::arriveWith(const string& name, const string& code, Playing state, string itsScene, const string& label) {
     if (dirtyKnob) runKnob();
-    if (!shelf.keep(piece, codeText(), playing)) { say(U"the card can't be written, so nothing was loaded"); return; }
+    if (!shelf.keep(piece, codeText(), playing, scene)) { say(U"the card can't be written, so nothing was loaded"); return; }
     auto next = std::make_unique<Loading>();
     next->piece = name;
     next->label = label;
@@ -89,9 +90,22 @@ inline void App::arriveWith(const string& name, const string& code, const Playin
     Block b;
     for (int i = 0; i < int(lines.size()); i++) if (blockAt(i, b) && b.first == i) blocks.push_back(blockText(b));
     for (const Job& j : jobs()) if (j.text.placed) a.knobs.emplace(j.knob, j.text.range.place(j.text.at));
+    const auto scenes = sceneList();
     std::swap(lines, next->lines);
 
     if (started) {
+        if (state.empty() && !scenes.empty()) itsScene = scenes[0].first;
+        for (const Text& t : blocks) {
+            if (itsScene.empty() || sceneOf(t.substr(0, t.find(U'\n'))) != itsScene) continue;
+            try {
+                const auto s = Compiler::compile(plainLines(t)).scene;
+                a.scene = changesOf(*s);
+                if (state.empty()) for (const Scene::Part& p : s->parts) state[p.name] = false;
+                next->scene = itsScene;
+                next->known["scene " + itsScene] = t;
+            } catch (const Mistake& e) { next->messages[t] = {decode(e.text), true, e.line, e.column}; }
+            break;
+        }
         std::stable_sort(blocks.begin(), blocks.end(), [](const Text& x, const Text& y) { return partOf(x).empty() > partOf(y).empty(); });
         for (const Text& t : blocks) {
             const string part = partOf(t);
@@ -101,7 +115,7 @@ inline void App::arriveWith(const string& name, const string& code, const Playin
             try {
                 Program p = Compiler::compile(plainLines(t));
                 if (p.tempo > 0) a.tempo = p.tempo;
-                if (p.key) continue;
+                if (p.key || p.scene) continue;
                 next->known[nameOf(t)] = t;
                 if (p.patch) {
                     a.synths.push_back(measured(*p.patch));
@@ -122,6 +136,7 @@ inline void App::arriveWith(const string& name, const string& code, const Playin
         }
         a.fromStart = name != piece;
         player.arrive(std::move(a));
+        cueing.reset();
     }
     hintUntil = 0;
     loading = std::move(next);
@@ -133,9 +148,9 @@ inline void App::land() {
     const std::unique_ptr<Loading> l = std::move(loading);
     if (dirtyKnob) { dirtyKnob = false; }
     const string code = codeText();
-    shelf.keep(piece, code, playing);         // with what was typed since
+    shelf.keep(piece, code, playing, scene);         // with what was typed since
     save();
-    before = std::make_unique<Before>(Before{piece, code, playing});
+    before = std::make_unique<Before>(Before{piece, code, playing, scene});
 
     while (!keysDown.empty()) letGo(keysDown.begin()->first);
     soloPart.clear();
@@ -162,6 +177,7 @@ inline void App::land() {
     changed = now();
 
     playing = l->playing;
+    scene = l->scene;
     known = l->known;
     synths.insert(l->synths.begin(), l->synths.end());
     for (auto& u : l->uses) uses[u.first] = u.second;
@@ -377,6 +393,7 @@ inline void App::drawShelf() {
             const size_t on = size_t(std::count_if(t->playing.begin(), t->playing.end(), [](auto& x) { return !x.second; }));
             screen.text(c, s.x + 14, y + 12, decode("take " + std::to_string(s.take)), lit ? BRIGHT : AMBER, lit);
             screen.small(c, s.x + 14, y + 48, when(t->at), PALETTE[lit ? AMBER : DIM], false);
+            small(s.x + s.w - 14, y + 18, upper(t->scene.substr(0, 12)), lit ? AMBER : DIM);
             small(s.x + s.w - 14, y + 48, parts(t->playing.empty() ? partsIn(t->code).size() : on), lit ? AMBER : DIM);
         }
     }

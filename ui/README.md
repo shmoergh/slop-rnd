@@ -24,7 +24,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
 | `menus.hpp` | The bars at the top and the bottom of every page |
 | `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
-| `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
+| `code_page.hpp` `panel.hpp` `scenes.hpp` | The code, and the part, knobs, keys and scenes under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `sound_page.hpp` `scan_page.hpp` `files_page.hpp` `intro.hpp` | The other pages, and the start |
@@ -46,7 +46,7 @@ when you tap it.
 | | Keyboard on the Pi | From a terminal |
 | --- | --- | --- |
 | Run the part | Ctrl+Enter | Ctrl+E |
-| Play and pause; plays everything at first | Ctrl+Space | Ctrl+P |
+| Play and pause; plays everything at first, or the first scene | Ctrl+Space | Ctrl+P |
 | Stop at once, back to bar 1 | Ctrl+. | Ctrl+K |
 | Back to safety: the last version that played for 8 bars | Ctrl+Shift+. | Ctrl+R |
 | Mute or unmute the part | Ctrl+M | Ctrl+T |
@@ -54,6 +54,7 @@ when you tap it.
 | Select | Shift with the arrows, Ctrl+A | the same |
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
 | Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
+| Start a [scene](../docs/language.md#scenes) | F2 to F12, those without a job | the same |
 | Sound page, scanner, files, and back | Ctrl+O, Ctrl+N, Ctrl+F | the same |
 | Keep a take, on any page | Ctrl+S | the same |
 
@@ -78,7 +79,8 @@ controllers are kept in `~/.config/slop2/settings`.
 | Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
-| Tap `part`, `knobs` or `keys` | What the panel under the code shows |
+| Tap `part`, `knobs`, `keys` or `scenes` | What the panel under the code shows |
+| Tap a pad under `scenes` | That [scene](../docs/language.md#scenes) starts at the next bar |
 
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or
 the one the part there plays. All changes go into the code right away.

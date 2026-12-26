@@ -432,6 +432,13 @@ static void testShelf() {
     same(Shelf::open(Shelf::closed("x: cp\n", {{"x", true}}), playing) + (playing["x"] ? "m" : "p"), "x: cp\nm", "only muted parts");
     Shelf::open(Shelf::closed("x: cp\n", {}), playing);
     same(std::to_string(playing.size()), "0", "nothing played");
+    std::string scene;
+    Shelf::open(Shelf::closed("x: cp\n", {{"x", false}, {"y", true}}, "drop"), playing, &scene);
+    same(scene + std::to_string(playing.size()) + (playing["x"] ? "m" : "p") + (playing["y"] ? "m" : "p"), "drop2pm", "the scene of a take");
+    Shelf::open(Shelf::closed("x: cp\n", {{"x", false}}, "drop"), playing, &scene);
+    same(scene + std::to_string(playing.size()), "drop1", "with nothing muted");
+    Shelf::open(Shelf::closed("x: cp\n", {{"x", false}}), playing, &scene);
+    same(scene, "", "no scene");
     same(Shelf::open("# my song\nx: cp\n", playing), "# my song\nx: cp\n", "a comment stays");
     same(Shelf::open("", playing) + Shelf::open("# playing a", playing), "", "short files");
     writeWhole(s.path("b"), "");
@@ -546,10 +553,98 @@ static void testKeys() {
     same(key("key 5 hold"), "1.1: say what happens while it is held on the next line, indented", "hold nothing");
     same(key("key 5 hold\n  hury 2"), "2.3: no setting called hury. hurry?", "a mistake under a key");
     same(key("key 1 stop"), "1.5: there are keys 2 to 12, like: key 3 mute bass", "key 1 is for help");
-    same(key("key 3 dance"), "1.7: a key can't dance. It can: mute, solo, run, hold, tap tempo, type, play, stop", "key dance");
+    same(key("key 3 dance"), "1.7: a key can't dance. It can: mute, solo, run, scene, hold, tap tempo, type, play, stop", "key dance");
     same(key("key 3 mute"), "1.7: mute needs the name of a part, like: key 3 mute bass", "mute nothing");
     same(key("key: bd"), "no key", "a part called key");
     same(play("key: bd", "s"), "0-1:bd", "a part called key plays");
+}
+
+static std::string sceneText(const std::string& code) {
+    try {
+        const auto s = Compiler::compile(split(code)).scene;
+        if (!s) return "no scene";
+        std::string all = s->name + ":";
+        for (auto& p : s->parts) all += " " + p.name + (p.changes ? "+" : "") + "@" + std::to_string(p.line + 1);
+        return all;
+    } catch (const Mistake& m) { return std::to_string(m.line + 1) + "." + std::to_string(m.column + 1) + ": " + m.text; }
+}
+
+static void testScenes() {
+    same(sceneText("scene drop\n  kick\n\n  hats   # all of it\n  stabs\n    lpf 400\n    gain .5"), "drop: kick@2 hats@4 stabs+@5", "a scene");
+    same(sceneText("scene drop: kick hats"), "drop: kick@1 hats@1", "on one line");
+    same(sceneText("scene drop\n  kick hats: gain .5\n  bass"), "drop: kick+@2 hats+@2 bass@3", "several parts on a line");
+    same(sceneText("scene drop: kick\n  hats\n    every 4: fast 2"), "drop: kick@1 hats+@2", "a change with lines of its own");
+    same(sceneText("scene drop"), "1.1: say which parts play, each on a line under it, indented", "an empty scene");
+    same(sceneText("scene the drop\n  kick"), "1.11: a scene has one word for a name, and its parts on the lines below", "two words");
+    same(sceneText("scene drop\n  kick\n  kick"), "3.3: kick is in this scene already", "twice");
+    same(sceneText("scene drop\n  kick\n  gain .5"), "3.8: to change gain here, put that on the next line, further in", "a setting as a part");
+    same(sceneText("scene drop\n  kick\n    hury 2"), "3.5: no setting called hury. hurry?", "a mistake under a part");
+    same(sceneText("scene drop\n  kick\n hats"), "3.2: this line should start under the one above it", "a crooked line");
+    same(sceneText("scene d.p\n  kick"), "1.7: a scene's name has only letters and digits, like: scene drop", "an odd name");
+    same(sceneText("scene: bd"), "no scene", "a part called scene");
+    same(play("scene: bd", "s"), "0-1:bd", "it plays");
+    auto key = Compiler::compile({"key 5 scene drop"}).key;
+    same(key->action + "|" + key->part, "scene|drop", "a key for a scene");
+
+    Engine engine;
+    Player player(engine.port(), engine.port());
+    auto sounds = [&](const std::string& s) {
+        std::vector<Engine::Note> all;
+        for (auto& n : engine.notes) if (n.all.find(std::string("s\0\0\0", 4) + s) != std::string::npos) all.push_back(n);
+        return all;
+    };
+    auto cue = [&](const std::string& code) {
+        Cue c;
+        const auto s = Compiler::compile(split(code)).scene;
+        for (auto& p : s->parts) {
+            c.parts[p.name] = arriving(p.name + ": " + (p.name == "a" ? "sn*8" : p.name == "b" ? "hh*8" : "cp*8"), 9);
+            if (p.changes) c.changes[p.name] = p.change;
+        }
+        player.cue(c);
+    };
+    player.tempo(240);
+    player.play("a", Compiler::compile({"a: bd*8"}).pattern, 1);
+    player.play("b", Compiler::compile({"b: hh*8"}).pattern, 2);
+    engine.listen(0.3);
+    cue("scene x\n  a\n    fast 2\n  c");
+    const double due = player.cueDue();
+    engine.listen(due - Player::now() + 0.95);
+    auto a = sounds("bd"), b = sounds("hh"), c = sounds("cp");
+    same(sounds("sn").empty() ? "ok" : "no", "ok", "a part that plays stays as it is");
+    same(b.empty() ? "none" : show(b.back().bar), "0.875", "a part that is not in it plays up to the bar");
+    same(c.empty() ? "none" : show(c[0].bar), "1", "a new one starts at the bar");
+    const double wall = Engine::clock() - Player::now();
+    same(!c.empty() && std::fabs(c[0].at - wall - due) < 0.001 ? "ok" : "no", "ok", "when it said");
+    int first = 0, second = 0;
+    for (auto& n : a) (n.bar < 1 ? first : second) += n.bar < 2;
+    same(std::to_string(first) + " " + std::to_string(second), "8 16", "the change counts from the bar on");
+    cue("scene y: b");
+    engine.listen(player.cueDue() - Player::now() + 0.5);
+    engine.notes.clear();
+    engine.listen(0.4);
+    same(std::string(sounds("bd").empty() ? "" : "a") + (sounds("hh").empty() ? "" : "b") + (sounds("cp").empty() ? "" : "c"), "b", "then the next scene");
+    player.play("a", Compiler::compile({"a: bd*8"}).pattern, 3);
+    cue("scene x\n  a\n    fast 2");
+    player.stop();                             // before its bar
+    engine.listen(0.1);
+    engine.notes.clear();
+    player.start();
+    engine.listen(0.5);
+    same(sounds("hh").empty() && !sounds("bd").empty() ? show(sounds("bd")[0].bar) + " " + show(sounds("bd")[1].bar) : "no", "0 0.0625", "stop brings it at once, play starts it");
+    player.pause();
+    cue("scene y: b");
+    same(std::to_string(player.state()), std::to_string(Player::PLAYING), "from a pause it goes on");
+    player.uncue();
+    engine.listen(0.1);
+    cue("scene z\n  a\n    fast 256\n    fast 256\n    fast 256");
+    engine.listen(player.cueDue() - Player::now() + 0.3);
+    same(player.troubles().empty() && player.orbit("a") >= 0 ? "ok" : "no", "ok", "a change that is too much never takes the part away");
+    player.stop();
+    player.play("a", Compiler::compile({"a: bd*8"}).pattern, 4);
+    engine.listen(0.1);
+    engine.notes.clear();
+    engine.listen(0.4);
+    between(sounds("bd").size(), 2, 5, "a part on its own is in no scene");
 }
 
 static std::string joined(const std::vector<std::string>& lines) {
@@ -662,6 +757,7 @@ int main() {
     testKnobs();
     testSockets();
     testKeys();
+    testScenes();
     // Rhythms
     rhythm("bd", "0-1:bd");
     rhythm("909*4", "0-0.25:909 0.25-0.5:909 0.5-0.75:909 0.75-1:909");

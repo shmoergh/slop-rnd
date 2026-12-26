@@ -77,22 +77,32 @@ inline void App::turnKnob(int knob, double place) {
 
 // ---- keys
 
-// The keys that have a job, and the line where it is written.
+// The keys that have a job, and the line where it is written. The scenes get
+// the first keys that are free.
 inline std::map<int, App::KeyJob> App::programmed() {
     std::map<int, KeyJob> all;
     if (keyCache.size() > 200) keyCache.clear();
+    auto read = [this](const Text& t) {
+        auto it = keyCache.find(t);
+        if (it != keyCache.end()) return it->second;
+        std::shared_ptr<const Key> key;
+        try { key = Compiler::compile(plainLines(t)).key; } catch (const Mistake&) {}
+        return keyCache[t] = key;
+    };
+    std::set<string> placed;
     Block b;
     for (int i = 0; i < int(lines.size()); i++) {
         if (lines[i].compare(0, 4, U"key ") != 0 || !partOf(lines[i]).empty() || !blockAt(i, b)) continue;
-        const Text t = blockText(b);
-        auto it = keyCache.find(t);
-        if (it == keyCache.end()) {
-            std::shared_ptr<const Key> key;
-            try { key = Compiler::compile(plainLines(t)).key; } catch (const Mistake&) {}
-            it = keyCache.emplace(t, key).first;
-        }
-        const int number = it->second ? it->second->number : atoi(plain(lines[i].substr(4)).c_str());
-        all.emplace(number, KeyJob{it->second, i});
+        const auto key = read(blockText(b));
+        if (key && key->action == "scene") placed.insert(key->part);
+        all.emplace(key ? key->number : atoi(plain(lines[i].substr(4)).c_str()), KeyJob{key, i});
+    }
+    int free = 2;
+    for (auto& s : sceneList()) {
+        if (!placed.insert(s.first).second) continue;
+        while (all.count(free)) free++;
+        if (free > 12) break;
+        all.emplace(free, KeyJob{read(decode("key " + std::to_string(free) + " scene " + s.first)), s.second});
     }
     return all;
 }
@@ -110,12 +120,18 @@ inline void App::playKey(int number, bool down, int as) {
     letGo(as);
     keysDown[as] = {it->second.key, 1e18};
     Block b;
-    if (!key.part.empty() && key.action != "type" && key.action != "tap" && !findPart(key.part, b)) {
+    if (!key.part.empty() && key.action != "type" && key.action != "tap" && key.action != "scene" && !findPart(key.part, b)) {
         say(U"there is no part called " + decode(key.part));
         return;
     }
     if (key.action == "mute") toggle(b.first);
     else if (key.action == "run") launch(b.first);
+    else if (key.action == "scene") {
+        const auto scenes = sceneList();
+        auto s = std::find_if(scenes.begin(), scenes.end(), [&](auto& x) { return x.first == key.part; });
+        if (s == scenes.end()) say(U"there is no scene called " + decode(key.part));
+        else goScene(s->second);
+    }
     else if (key.action == "solo") solo(key.part);
     else if (key.action == "hold") player.hold(as, key.hold, key.part);
     else if (key.action == "tap") tapTempo();
@@ -176,8 +192,8 @@ inline void App::tapTempo() {
 // ---- drawing
 
 inline void App::drawPanelTabs() {
-    const Text tabs[] = {U"part", U"knobs", U"keys"};
-    for (int i = 0, at = 36; i < 3; at += int(tabs[i++].size()) + 3) {
+    const Text tabs[] = {U"part", U"knobs", U"keys", U"scenes"};
+    for (int i = 0, at = PANEL_TABS; i < 4; at += int(tabs[i++].size()) + 3) {
         if (i) screen.put(at - 2, knobTop(), U'─', DIM);
         screen.text(at, knobTop(), tabs[i], i == view ? BRIGHT : DIM, i == view);
     }
@@ -187,16 +203,17 @@ inline void App::drawKnobs(const Block* b) {
     const int top = knobTop();
     int from = LEFT;
     const string synth = b ? synthOf(lines[b->first]) : "";
-    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
-    if (name.size() > 30) name.resize(30);
+    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : padsShown() ? U"scenes" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
+    if (name.size() > 21) name.resize(21);
     if (!name.empty()) {
         screen.text(LEFT, top, name, BRIGHT, true);
         from += int(name.size()) + 1;
     }
-    drawSoundLine(from, 35);
+    drawSoundLine(from, PANEL_TABS - 1);
     drawPanelTabs();
     if (view == KNOBS_VIEW) { drawTurned(); return; }
     if (view == KEYS_VIEW) { drawProgrammed(); return; }
+    if (padsShown()) { drawPads(); return; }
     if (!synth.empty()) {
         screen.text(LEFT, top + 3, U"tap here to see its modules", AMBER);
         return;
@@ -259,7 +276,8 @@ inline void App::drawProgrammed() {
         screen.text(c, r, name, it == all.end() ? DIM : BRIGHT, it != all.end());
         if (it == all.end()) continue;
         const Text& l = lines[it->second.line];
-        Text what = l.substr(std::min(l.find_first_not_of(U"0123456789 ", 4), l.size()));
+        const string scene = sceneOf(l);
+        Text what = !scene.empty() ? decode(scene) : l.substr(std::min(l.find_first_not_of(U"0123456789 ", 4), l.size()));
         const bool down = std::any_of(keysDown.begin(), keysDown.end(), [&](auto& d) { return d.second.key == it->second.key; });
         const int at = c + int(name.size()) + 1, room = BAR - int(name.size()) - 1;
         if (int(what.size()) <= room) {

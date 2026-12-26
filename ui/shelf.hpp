@@ -4,7 +4,7 @@
 //   takes/nightshift/3.slop    how it was at one moment, never changed afterwards
 //   .open                      the name of the piece that is open
 //
-// The first line of a take says which parts played: "# playing kick hats, muted bass".
+// The first line of a take says which parts played: "# playing kick hats, muted bass, scene intro".
 
 #pragma once
 
@@ -41,7 +41,7 @@ using Playing = std::map<std::string, bool>;   // part -> muted
 
 class Shelf {
 public:
-    struct Take { int number = 0; time_t at = 0; std::string code; Playing playing; };
+    struct Take { int number = 0; time_t at = 0; std::string code; Playing playing; std::string scene; };
     struct Piece { std::string name; time_t at = 0; std::string code; std::vector<Take> takes; };    // the newest take is the last
 
     std::string folder = ".";
@@ -76,8 +76,8 @@ public:
         std::vector<Take> all;
         for (const std::string& n : names(takesOf(name))) {
             if (n.empty() || n.size() > 6 || !std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
-            Take t{atoi(n.c_str()), changed(path(name, atoi(n.c_str()))), "", {}};
-            t.code = open(read(path(name, t.number)), t.playing);
+            Take t{atoi(n.c_str()), changed(path(name, atoi(n.c_str()))), "", {}, ""};
+            t.code = open(read(path(name, t.number)), t.playing, &t.scene);
             all.push_back(t);
         }
         std::sort(all.begin(), all.end(), [](const Take& a, const Take& b) { return a.number < b.number; });
@@ -85,8 +85,8 @@ public:
     }
 
     // Keeps it as a new take, unless there is one just like it. Its number, or 0 when it can't be written.
-    int keep(const std::string& name, const std::string& code, const Playing& playing) const {
-        const std::string all = closed(code, playing);
+    int keep(const std::string& name, const std::string& code, const Playing& playing, const std::string& scene = "") const {
+        const std::string all = closed(code, playing, scene);
         const std::vector<Take> before = takes(name);
         for (auto t = before.rbegin(); t != before.rend(); ++t) if (read(path(name, t->number)) == all) return t->number;
         mkdir((folder + "/takes").c_str(), 0755);
@@ -95,23 +95,25 @@ public:
         return writeWhole(path(name, number), all) ? number : 0;
     }
 
-    static std::string closed(const std::string& code, const Playing& playing) {
+    static std::string closed(const std::string& code, const Playing& playing, const std::string& scene = "") {
         std::string on, off;
         for (auto& p : playing) (p.second ? off : on) += " " + p.first;
-        return "# playing" + (on.empty() ? " nothing" : on) + (off.empty() ? "" : ", muted" + off) + "\n" + code;
+        return "# playing" + (on.empty() ? " nothing" : on) + (off.empty() ? "" : ", muted" + off) + (scene.empty() ? "" : ", scene " + scene) + "\n" + code;
     }
-    // The code of a take, and which parts played.
-    static std::string open(const std::string& all, Playing& playing) {
+    // The code of a take, which parts played, and in which scene.
+    static std::string open(const std::string& all, Playing& playing, std::string* scene = nullptr) {
         playing.clear();
+        if (scene) scene->clear();
         if (all.compare(0, 10, "# playing ") != 0) return all;
         const size_t end = std::min(all.find('\n'), all.size());
         std::istringstream in(all.substr(10, end - 10));
-        bool muted = false;
+        std::string list = "playing";
         for (std::string word; in >> word;) {
             const bool last = word.back() == ',';
             if (last) word.pop_back();
-            if (word != "nothing") playing[word] = muted;
-            if (last) { in >> word; muted = true; }
+            if (list == "scene") { if (scene) *scene = word; }
+            else if (word != "nothing") playing[word] = list == "muted";
+            if (last) in >> list;
         }
         return all.substr(std::min(end + 1, all.size()));
     }
