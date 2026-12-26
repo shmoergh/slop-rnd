@@ -299,7 +299,7 @@ inline void App::press(int button) {
         }
         return;
     }
-    if (button == 0) runBlock(line);
+    if (button == 0) launch(line);
     else if (button == 1) toggle(line);
     else if (button == 2) playPause();
     else if (button == 3) stopAll();
@@ -318,8 +318,9 @@ inline void App::turnPage(int to) {
 inline void App::tap(int row, int column) {
     int i = row - TOP + scroll;
     if (row < TOP || row >= codeBottom() || layout.empty()) return;
+    for (const Tip& t : tips)
+        if (finger.x >= t.x && finger.x < t.x + t.w && finger.y >= t.y - 6 && finger.y < t.y + t.h + 6) { messages.erase(Text(t.block)); return; }
     const Visual& v = layout[std::clamp(i, 0, int(layout.size()) - 1)];
-    if (v.line < 0) return;
     if (column < CODE) { toggle(v.line); return; }
     line = v.line;
     col = std::clamp(v.from + column - CODE, 0, int(lines[line].size()));
@@ -360,29 +361,15 @@ inline void App::arrange() {
     for (int i = 0; i < int(lines.size()); i++) {
         int size = int(lines[i].size());
         for (int from = 0; from == 0 || from < size; from += width)
-            layout.push_back({i, from, std::min(from + width, size), 0, {}, false});
-        if (size && size % width == 0 && line == i && col == size) layout.push_back({i, size, size, 0, {}, false});
-        Block b;
-        if (blockAt(i, b) && i <= b.last) {
-            auto it = messages.find(blockText(b));
-            if (it == messages.end() || i != (it->second.line < 0 ? b.last : std::min(b.first + it->second.line, b.last))) continue;
-            int part = 0;
-            for (const Text& t : it->second.lines) {
-                for (size_t at = 0; at < t.size() && part < 6;) {
-                    size_t size = std::min(t.size() - at, size_t(width - 2));
-                    size_t space = t.rfind(U' ', at + size);
-                    if (at + size < t.size() && space != Text::npos && space > at) size = space - at + 1;
-                    size = std::min(size, size_t(width - 1));
-                    layout.push_back({-1, 0, 0, part++, t.substr(at, size), it->second.error});
-                    at += size;
-                }
-            }
-        }
+            layout.push_back({i, from, std::min(from + width, size)});
+        if (size && size % width == 0 && line == i && col == size) layout.push_back({i, size, size});
     }
 }
 
 inline void App::draw() {
     if (wantSound && !panel) openSound();
+    if (playing.empty() || player.state() != Player::PAUSED) heldSince = 0;
+    else if (!heldSince) heldSince = now();
     if (page == SOUND_PAGE) {
         screen.clear();
         drawHeader();
@@ -399,13 +386,16 @@ inline void App::draw() {
     for (int i = 0; i < int(layout.size()); i++)
         if (layout[i].line == line && col >= layout[i].from) cursorRow = i;
     if (follow) {
-        // Show the messages under the block too, if they fit.
-        int bottom = cursorRow;
+        // Show what is wrong with the block too, if it fits.
         Block b;
-        if (blockAt(line, b))
-            for (int i = cursorRow + 1; i < int(layout.size()) && layout[i].line <= b.last && i < cursorRow + height; i++)
-                if (layout[i].line < 0) bottom = i;
-        if (bottom >= scroll + height) scroll = bottom - height + 1;
+        auto wrong = blockAt(line, b) ? messages.find(blockText(b)) : messages.end();
+        for (int i = 0; wrong != messages.end() && wrong->second.error && i < int(layout.size()); i++) {
+            if (layout[size_t(i)].line != b.first + wrong->second.line || std::abs(i - cursorRow) > height - 4) continue;
+            if (i + 2 >= scroll + height) scroll = i - height + 3;
+            if (i < scroll) scroll = i;
+            break;
+        }
+        if (cursorRow >= scroll + height) scroll = cursorRow - height + 1;
         if (cursorRow < scroll) scroll = cursorRow;
         follow = false;
     }
@@ -429,11 +419,6 @@ inline void App::draw() {
     for (int r = 0; r < height && r + scroll < int(layout.size()); r++) {
         const Visual& v = layout[r + scroll];
         int row = TOP + r;
-        if (v.line < 0) {
-            if (v.message == 0) screen.put(LEFT, row, v.error ? U'!' : U'=', BRIGHT, true, v.error);
-            screen.text(CODE + 2, row, v.text, v.error ? BRIGHT : AMBER);
-            continue;
-        }
         Block b;
         string part;
         Colour colour = AMBER;
@@ -464,6 +449,7 @@ inline void App::draw() {
     if (now() < hintUntil) screen.text(LEFT, knobTop() - 1, hint, AMBER);
     drawButtons(inBlock ? partOf(blockText(current)) : "");
     drawAround(inBlock ? &current : nullptr);
+    drawTips(cursorRow);
     drawSquares();
     sweep();
     screen.flush(false);

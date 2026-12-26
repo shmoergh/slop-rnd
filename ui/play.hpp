@@ -99,8 +99,8 @@ inline void App::evaluate(const Text& t, bool quietly) {
             known[nameOf(t)] = t;
             since = player.bar();
             for (const Module& s : p.patch->modules)
-                if (s.kind->word == "sample" && !soundExists(s.dials[0].choice)) m.lines.push_back(U"there is no sound called " + decode(s.dials[0].choice));
-            if (!m.lines.empty()) messages[t] = m;
+                if (s.kind->word == "sample" && !soundExists(s.dials[0].choice)) m = noSound(t, s.dials[0].choice);
+            if (!m.text.empty()) messages[t] = m;
             return;
         }
         if (p.part.empty()) { known[nameOf(t)] = t; since = player.bar(); return; }
@@ -116,20 +116,33 @@ inline void App::evaluate(const Text& t, bool quietly) {
         uses[p.part].assign(p.sounds.begin(), p.sounds.end());
         since = player.bar();
         if (!quietly) playing.emplace(p.part, false);
-        Text missing;
-        for (const string& s : p.sounds)
-            if (!synths.count(s) && !soundExists(s)) missing += (missing.empty() ? U"" : U", ") + decode(s);
-        if (!missing.empty()) m.lines.push_back(U"there is no sound called " + missing);
+        for (const string& s : p.sounds) if (m.text.empty() && !synths.count(s) && !soundExists(s)) m = noSound(t, s);
     } catch (const Mistake& e) {
-        m.lines.push_back(decode(e.text));
-        m.line = e.line;
+        m = {decode(e.text), true, e.line, e.column};
     } catch (const TooMuch& e) {
-        m.lines.push_back(decode(e.what()));
+        m.text = decode(e.what());
     }
-    if (m.lines.empty()) return;
+    if (m.text.empty()) return;
     messages[t] = m;
     Block b;
     if (blockAt(line, b) && blockText(b) == t) follow = true;
+}
+
+// Which word it is about, and what was meant if another one is close.
+inline Message App::noSound(const Text& block, const string& name) const {
+    std::vector<string> all = sampleNames();
+    all.insert(all.end(), SYNTHS.begin(), SYNTHS.end());
+    all.insert(all.end(), synths.begin(), synths.end());
+    Message m{U"no sound called " + decode(name + guess(name, all)), true};
+    const Text word = decode(name);
+    auto letter = [&](size_t i) { return i < block.size() && (block[i] == U'_' || (block[i] < 128 && isalnum(int(block[i])))); };
+    for (size_t at = block.find(word); at != Text::npos; at = block.find(word, at + 1)) {
+        if ((at && letter(at - 1)) || letter(at + word.size()) || (at + word.size() < block.size() && !at && block[at + word.size()] == U':')) continue;
+        m.line = int(std::count(block.begin(), block.begin() + long(at), U'\n'));
+        m.column = int(at - (block.rfind(U'\n', at) + 1));
+        break;
+    }
+    return m;
 }
 
 // Notes still to come can be from a slightly older version of the code.
@@ -190,10 +203,17 @@ inline void App::runBlock(int at) {
     Text t = blockText(b);
     if (!started) {
         if (std::find(waiting.begin(), waiting.end(), t) == waiting.end()) waiting.push_back(t);
-        messages[t] = {{U"runs when the sound is ready"}, false};
+        messages[t] = {U"runs when the sound is ready", false};
         return;
     }
     evaluate(t);
+}
+
+// The same by hand, which can be seen.
+inline void App::launch(int at) {
+    Block b;
+    runBlock(at);
+    if (blockAt(at, b) && !messages.count(blockText(b))) beam = {blockText(b), now()};
 }
 
 inline void App::toggle(int at) {
@@ -323,7 +343,7 @@ inline void App::hearLights() {
         if (light.run == chimeRun && panel) foldAt = light.start + 0.4;
         if (lights.size() < 2000) lights.push_back(light);
         if (page == SOUND_PAGE && !draft.part.empty() && light.part == draft.part && hits.size() < 1000)
-            hits.push_back({patch.name, light.start, light.end - light.start, 0, player.tempo() / 240});
+            hits.push_back({patch.name, light.start, light.end - light.start, 0, player.tempo() / 240, light.keys});
     }
     for (const Hit& h : player.hits()) if ((h.synth == patch.name || (h.synth == "preview0" && !draft.part.empty())) && hits.size() < 1000) hits.push_back(h);
     for (auto& bad : player.troubles()) {
@@ -331,7 +351,7 @@ inline void App::hearLights() {
         since = player.bar();
         Block b;
         for (int i = 0; i < int(lines.size()); i++)
-            if (blockAt(i, b) && b.first == i && partOf(lines[i]) == bad.first) messages[blockText(b)] = {{decode(bad.second)}, true};
+            if (blockAt(i, b) && b.first == i && partOf(lines[i]) == bad.first) messages[blockText(b)] = {decode(bad.second), true};
     }
     double t = now();
     lights.erase(std::remove_if(lights.begin(), lights.end(), [&](const Light& l) { return l.end < t - 0.1; }), lights.end());
@@ -410,6 +430,12 @@ inline void App::audioStatus() {
         memcpy(&load, &raw, 4);
         cpu = load;
         cpuTime = now();
+        const int64_t part = int64_t(cpuTime * MINUTE / 60);         // the most in each part of the minute
+        for (; loadAt < part; loadAt = std::max(loadAt + 1, part - MINUTE)) {
+            std::rotate(loads.begin(), loads.begin() + 1, loads.end());
+            loads.back() = 0;
+        }
+        loads.back() = std::max(loads.back(), load);
         uint64_t bits = 0;                                  // the first double: the sample rate
         for (size_t i = at + 8; i < at + 16 && i < size_t(n); i++) bits = bits << 8 | p[i];
         double rate;

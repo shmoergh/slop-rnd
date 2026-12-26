@@ -127,11 +127,14 @@ public:
         cells.resize(cols * rows);
         shown.resize(cols * rows);
         marks.resize(cols * rows);
+        edge.assign(size_t(height), BACK);
+        shownEdge = edge;
     }
 
     void clear() {
         for (size_t i = 0; i < cells.size(); i++) if (!marks[i].empty()) marks[i].clear();
         std::fill(cells.begin(), cells.end(), Cell{});
+        std::fill(edge.begin(), edge.end(), BACK);
     }
 
     void put(int col, int row, char32_t c, Colour colour, bool isBold = false, bool inverse = false, Glow glow = NONE) {
@@ -161,7 +164,12 @@ public:
         }
     }
     void box(int x, int y, int w, int h, uint32_t colour) {
+        if (x < ox && x + w > 0) for (int j = std::max(y, 0); j < std::min(y + h, height); j++) edge[size_t(j)] = colour;
         for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) mark(i, j, colour, true);
+    }
+    // Light behind the letters.
+    void behind(int x, int y, int w, int h, uint32_t colour) {
+        for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) mark(i, j, colour, false);
     }
     void letter(int x, int y, char32_t c, uint32_t colour, bool isBold) {
         const Font& font = isBold ? bold : regular;
@@ -205,18 +213,21 @@ public:
         show(canvas, 0, y, strips[top]);
     }
 
-    // Shows a canvas in place of the text from a row on, until uncover().
-    void cover(const Canvas& canvas, int row) {
-        coverFrom = row;
-        coverTo = row + canvas.height / ch;
-        show(canvas, ox, oy + row * ch, covered);
+    // Shows a canvas in place of the text from a row on, until uncover(). There can be two.
+    void cover(const Canvas& canvas, int row, int which = 0) {
+        Cover& c = covers[which];
+        c.from = row;
+        c.to = row + canvas.height / ch;
+        show(canvas, ox, oy + row * ch, c.was);
     }
 
-    void uncover() {
-        covered.pixels.clear();
-        for (int i = coverFrom * cols; i < coverTo * cols; i++) shown[i].ch = 0;
-        coverFrom = coverTo = 0;
+    void uncover(int which) {
+        Cover& c = covers[which];
+        c.was.pixels.clear();
+        for (int i = c.from * cols; i < c.to * cols; i++) shown[i].ch = 0;
+        c.from = c.to = 0;
     }
+    void uncover() { uncover(0); uncover(1); }
 
     // Draws the cells that changed, or everything when asked to.
     void flush(bool all) {
@@ -225,13 +236,14 @@ public:
             for (int y = stripTop; y < std::min(height, stripBottom); y++)
                 if (y < oy || y >= oy + rows * ch) std::fill_n(pixels + size_t(y) * pitch, width, BACK);
                 else {
-                    std::fill_n(pixels + size_t(y) * pitch, ox, BACK);
                     std::fill_n(pixels + size_t(y) * pitch + ox + cols * cw, width - ox - cols * cw, BACK);
                 }
         }
+        for (int y = stripTop; y < std::min(height, stripBottom); y++)
+            if (all || edge[size_t(y)] != shownEdge[size_t(y)]) std::fill_n(pixels + size_t(y) * pitch, ox, shownEdge[size_t(y)] = edge[size_t(y)]);
         for (int i = 0; i < cols * rows; i++) {
             int row = i / cols;
-            if (row >= coverFrom && row < coverTo) continue;
+            if (std::any_of(covers, covers + 2, [&](const Cover& c) { return row >= c.from && row < c.to; })) continue;
             if (oy + row * ch < stripTop || oy + (row + 1) * ch > stripBottom) continue;
             if (!all && cells[i] == shown[i] && row != scanRow && row != shownScanRow) continue;
             draw(i % cols, row, cells[i], marks[i]);
@@ -305,10 +317,12 @@ private:
     }
 
     Font regular, bold, tiny, tinyBold;
-    int width, height, pitch, coverFrom = 0, coverTo = 0, shownScanRow = -1;
+    int width, height, pitch, shownScanRow = -1;
     uint32_t* pixels;
     int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines
-    Shown covered, strips[2];                 // the canvases on the screen
+    struct Cover { int from = 0, to = 0; Shown was; } covers[2];
+    Shown strips[2];                          // the canvases on the screen
+    std::vector<uint32_t> edge, shownEdge;    // left of the text, by height
     std::vector<Cell> cells, shown;
     std::vector<std::vector<Mark>> marks;     // of each cell
     std::vector<uint32_t> picture;            // of one cell

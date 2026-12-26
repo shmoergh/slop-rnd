@@ -20,13 +20,14 @@
 #include <unistd.h>
 
 // A note of a synth of our own, for the pictures of its modules.
-struct Hit { std::string synth; double start, length, cycle, speed; };
+struct Hit { std::string synth; double start, length, cycle, speed; std::vector<double> keys; };
 
 // A note that is about to play, and where it is in the code.
 struct Light {
     std::string part;
     int run, line, from, to;
     double start, end;                         // on the same clock as now()
+    std::vector<double> keys;                  // its notes, 60 is middle c
 };
 
 class Player {
@@ -345,7 +346,7 @@ private:
                             send(e, at, length, rate, p.second.orbit, known, hit);
                             late = std::max(late, now() - at);
                             for (const Place& place : e.places)
-                                lit.push_back({p.first, p.second.run, place.line, place.from, place.to, at, at + std::clamp(length, 0.03, 60.0)});
+                                lit.push_back({p.first, p.second.run, place.line, place.from, place.to, at, at + std::clamp(length, 0.03, 60.0), notes(e.controls)});
                         }
                     } catch (const std::exception& e) { bad[p.first] = e.what(); }
                 }
@@ -418,6 +419,13 @@ private:
         return raw;
     }
 
+    // What it plays on the keys. Without a note, a sound is at middle c.
+    static std::vector<double> notes(const Controls& controls) {
+        std::vector<double> keys;
+        if (!pitches(controls, keys) || keys.empty()) keys = {60};
+        return keys;
+    }
+
     void send(const Event& e, double at, double length, double rate, int orbit, const Patches& known, std::vector<Hit>& hit) const {
         Controls controls = e.controls;
         auto sound = controls.find("s");
@@ -426,7 +434,7 @@ private:
             std::vector<double> keys;
             double lowest = pitches(controls, keys) && !keys.empty() ? *std::min_element(keys.begin(), keys.end()) - 60 : 0;
             patch->second->prepare(controls, length, lowest);
-            hit.push_back({patch->first, at, controls["held"].number, e.span.begin.value(), rate});
+            hit.push_back({patch->first, at, controls["held"].number, e.span.begin.value(), rate, notes(e.controls)});
         }
         std::string types = ",", values;
         auto number = [](std::string& types, std::string& values, const std::string& name, double v) {

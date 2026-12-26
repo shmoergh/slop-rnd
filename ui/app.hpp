@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <map>
 #include <sstream>
 #include <string>
@@ -88,7 +89,9 @@ static std::shared_ptr<const Patch> measured(Patch p) {
 
 struct Block { int first, last; };   // inclusive line numbers
 
-struct Message { std::vector<Text> lines; bool error; int line = -1; };   // line: of the block, or -1 for its end
+// What is wrong with a block, or what it waits for. The place is a line of the
+// block and a letter in it.
+struct Message { Text text; bool error; int line = 0, column = 0; };
 
 static volatile sig_atomic_t quit = 0;
 
@@ -175,6 +178,9 @@ private:
     std::map<Text, Message> messages;         // by the text of their block
     std::map<string, bool> playing;           // part -> muted
     double cpu = -1, cpuTime = -10;
+    static constexpr int MINUTE = 16;          // bars for the last minute
+    std::array<float, MINUTE> loads{};
+    int64_t loadAt = 0;
 
     int scsynth = -1, touch = -1;
     int touchMaxX = 799, touchMaxY = 1279;
@@ -193,7 +199,7 @@ private:
     int buttonTop() const { return screen.rows - 3; }
     int codeWidth() const { return screen.cols - CODE - 4; }      // up to the squares
 
-    struct Visual { int line, from, to; int message; Text text; bool error; };   // line -1: a message row
+    struct Visual { int line, from, to; };      // a row of the screen: a line, or a piece of a long one
     std::vector<Visual> layout;
 
     // ---- file
@@ -212,6 +218,7 @@ private:
     // ---- running code
 
     void evaluate(const Text& t, bool quietly = false);           // quietly: without starting the music
+    Message noSound(const Text& block, const string& name) const;
     void keepSent(const Text& code, const string& part, int run);
     static void stampFirstPicture();
     static string loadTimesFile() { return string(getenv("HOME")) + "/logs/load-times"; }
@@ -319,12 +326,27 @@ private:
     void drawSoundLine(int from, int to);
     void drawAround(const Block* current);
 
+    // Mistakes float over the code. A tap takes one away.
+    struct Tip { Text block; int x, y, w, h; };
+    std::vector<Tip> tips;
+    void drawTips(int cursorRow);
+
+    // Light that runs down through a part once, when it is run by hand.
+    static constexpr double BEAM = 0.4;
+    struct { Text block; double since = -1e9; } beam;
+    void launch(int at);
+
+    double heldSince = 0;                     // of the pause, or 0
+
     // ---- what the sound engine says about the sound
 
     static constexpr int POINTS = 512;
     std::array<float, 12> levels{};           // how loud each orbit is
     std::array<float, 13> chosen{};
     std::vector<float> wave;
+    std::array<float, POINTS / 2> spectrum{};      // of the wave, 0 to 1
+    void analyse();
+    double heardAround(double hz) const;
     std::map<string, std::vector<string>> uses;    // part -> its sounds
     int written = 0;
     double peak = 0, loudAt = -1e9, askedAt = 0, chosenAt = 0;
@@ -412,7 +434,18 @@ private:
     }
 
     void newSynth();
-    void strike();
+    void strike(double key = -1);
+
+    // The keys at the foot of the page: which notes play, and to try some. They can be put away.
+    static constexpr int PIANO = 1112, WHITE = 28;     // where they start, and how many white ones
+    Canvas piano;
+    int pianoFrom = 36, pianoKey = -1;        // its first note, and the one under the finger
+    double pianoMoved = 0;
+    int pianoRow() const { return (PIANO - screen.oy) / screen.ch; }
+    bool pianoOn() const { auto it = settings.find("piano"); return it == settings.end() || it->second != "off"; }
+    int perPage() const { return pianoOn() ? 4 : 8; }  // dials
+    int pianoAt(int x, int y) const;
+    void drawPiano();
     bool quiet() const;
     Live live() const;
     void removeModule();
@@ -460,6 +493,14 @@ private:
     bool scanning = false;                    // it is open, on the sound page
     struct Pick { string name; int n = 0; } look;     // the sample to see, not always the one in use
     std::map<string, Landscape> landscapes;
+    static constexpr double AFTERGLOW = 0.8;
+    std::array<double, 16> padAt{};           // when each step last played
+    // Small pictures for the list, made one at a time beside everything else.
+    using Outline = std::vector<float>;
+    std::map<string, Outline> outlines;
+    std::future<Outline> outlining;
+    string outlined;
+    const Outline* outline(const string& name, int n);
     int pieces = 8, picked = -1;
     struct Heard { double start = -1e9, from = 0, to = 1; } heard;     // the last try
     double heardAt = 0;

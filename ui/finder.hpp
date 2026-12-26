@@ -1,5 +1,5 @@
 // What surrounds the code: how loud each part is, stripes on the ones that are
-// muted, and corners around the one the cursor is in.
+// muted, corners around the one the cursor is in, and what is wrong.
 
 #pragma once
 
@@ -16,10 +16,11 @@ inline void App::drawAround(const Block* current) {
     for (int i = 0; i < int(layout.size()) && i < scroll + height;) {
         Block b;
         const int at = layout[size_t(i)].line;
-        if (at < 0 || !blockAt(at, b) || at != b.first) { i++; continue; }
-        int last = i, next = i + 1;                       // its last row of code, and what comes after its messages
-        for (; next < int(layout.size()) && layout[size_t(next)].line <= b.last; next++) if (layout[size_t(next)].line >= 0) last = next;
+        if (!blockAt(at, b) || at != b.first) { i++; continue; }
         const int first = i;
+        int next = i + 1;                                 // what comes after it
+        while (next < int(layout.size()) && layout[size_t(next)].line <= b.last) next++;
+        const int last = next - 1;
         i = next;
         if (next <= scroll) continue;
 
@@ -30,19 +31,38 @@ inline void App::drawAround(const Block* current) {
                 const int x = std::max(ends(first) + 2 * screen.cw, 547);
                 if (first >= scroll && x < 690) stripes(fill, x, y(first) + 8, 736 - x, 12, PALETTE[DIM]);
             } else {
-                const int orbit = player.orbit(part), steps = ((last - first + 1) * screen.ch - 8) / 8;
+                // Six steps at the edge of the screen, the same for every part. Two lines without
+                // a gap leave room for three.
+                const bool tight = last == first && next < int(layout.size()) && !blank(lines[size_t(layout[size_t(next)].line)]);
+                const int orbit = player.orbit(part), steps = tight ? 3 : 6;
                 const double loud = orbit >= 0 && orbit < 12 && state == Player::PLAYING ? 20 * std::log10(std::max(double(levels[size_t(orbit)]), 1e-5)) : -100;
                 const int lit = int(std::lround(std::clamp((loud + 42) / 36, 0.0, 1.0) * steps));
                 for (int k = 0; k < steps; k++) {
-                    const int at = y(last + 1) - 4 - 8 * (k + 1) + 2;
-                    if (at >= top && at + 5 <= bottom) screen.box(33, at, 10, 5, k >= lit ? FAINT : PALETTE[k >= steps - 2 ? BRIGHT : AMBER]);
+                    const int at = y(first) - 3 + 8 * (steps - 1 - k);
+                    if (at >= top - 4 && at + 5 <= bottom) screen.box(0, at, 10, 5, k >= lit ? FAINT : PALETTE[k >= steps - 2 ? BRIGHT : AMBER]);
                 }
             }
+        }
+
+        // Light that runs down through it
+        const int up = y(first) - 3, down = y(next) + 3, left = 29;
+        int right = 779;                       // or left of the squares, when a corner would be under one
+        for (int k = 1; k <= SQUARES; k++) for (int cy : {up + 7, down - 7}) if (std::abs(cy - squareY(k)) < SQUARE / 2 + 9) right = 744;
+        if (drawn - beam.since < BEAM && blockText(b) == beam.block) {
+            const int at = up + int((drawn - beam.since) / BEAM * (down - up + 50));
+            auto light = [&](int from, int to, uint32_t c, bool over) {
+                from = std::max({from, up, top - 4});
+                to = std::min({to, down, bottom + 2});
+                if (from >= to) return;
+                if (over) screen.box(left, from, right - left, to - from, c);
+                else screen.behind(left, from, right - left, to - from, c);
+            };
+            for (int k = 0; k < 5; k++) light(at - 10 * (k + 1), at - 10 * k, blend(BACK, PALETTE[AMBER], .20 - .04 * k), false);
+            light(at, at + 3, PALETTE[BRIGHT], true);
         }
         if (!current || b.first != current->first) continue;
 
         // Four corners, those that can be seen
-        const int left = 47, right = 739, up = y(first) - 3, down = y(next) + 3;
         for (int k = 0; k < 4; k++) {
             const bool low = k / 2, far = k % 2;
             const int cy = low ? down - 2 : up;
@@ -55,11 +75,78 @@ inline void App::drawAround(const Block* current) {
         if (was == known.end() || was->second == text) continue;
         const string label = "CHANGED";
         for (int row = std::min(last, scroll + height - 1); row >= std::max(first, scroll); row--) {
-            const int x = 731 - plateWidth(label);
-            if (layout[size_t(row)].line < 0 || ends(row) + 8 > x || (row == first && it != playing.end() && it->second)) continue;
+            // At the right, and left of a square that is there
+            bool beside = false;
+            for (int k = 1; k <= SQUARES; k++) beside = beside || std::abs(y(row) + 14 - squareY(k)) < SQUARE / 2 + 10;
+            const int x = (beside ? std::min(right - 8, 744) : right - 8) - plateWidth(label);
+            if (ends(row) + 8 > x || (row == first && it != playing.end() && it->second)) continue;
             plate(fill, small, x, y(row) + 5, label, PALETTE[BRIGHT]);
             break;
         }
+    }
+}
+
+// What is wrong, right where it is: a wavy line under the word, and a plate
+// with the reason that floats over the code. It stays out of the cursor's way.
+inline void App::drawTips(int cursorRow) {
+    auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
+    const int top = screen.oy + TOP * screen.ch, bottom = screen.oy + codeBottom() * screen.ch;
+    tips.clear();
+    if (messages.empty()) return;
+    Block b;
+    for (int i = 0; i < int(lines.size()); i++) {
+        if (!blockAt(i, b) || b.first != i) continue;
+        const Text text = blockText(b);
+        auto it = messages.find(text);
+        if (it == messages.end()) continue;
+        const Message& m = it->second;
+        const int at = std::clamp(b.first + m.line, b.first, b.last);
+        const Text& l = lines[size_t(at)];
+
+        // The word at that place, or the one before it
+        auto ends = [](char32_t c) { return c < 128 && strchr(" []<>{}(),:~|*!@/?", int(c)); };
+        size_t from = std::min(size_t(std::max(m.column, 0)), l.size());
+        while (from > 0 && (from == l.size() || l[from] == U' ')) from--;
+        while (m.column >= int(l.size()) && from > 0 && !ends(l[from]) && !ends(l[from - 1])) from--;
+        size_t to = from;
+        while (to < l.size() && !ends(l[to])) to++;
+        to = std::max(to, from + 1);
+        int row, left;
+        if (!rowOf(at, from, row, left) || row < TOP || row >= codeBottom()) continue;
+        const int x = screen.ox + left * screen.cw, y = screen.oy + row * screen.ch, wide = int(to - from) * screen.cw;
+
+        // Its text, in lines of up to 76 letters
+        std::vector<string> says;
+        const string all = upper(plain(m.text));
+        for (size_t a = 0; a < all.size();) {
+            size_t size = std::min<size_t>(76, all.size() - a);
+            const size_t space = all.rfind(' ', a + size);
+            if (a + size < all.size() && space != string::npos && space > a) size = space - a;
+            says.push_back(all.substr(a, size));
+            a = all.find_first_not_of(' ', a + size);
+        }
+        size_t longest = 0;
+        for (const string& s : says) longest = std::max(longest, s.size());
+        const int w = int(longest) * 8 + 10, h = 18 * int(says.size());
+        const uint32_t colour = PALETTE[m.error ? BRIGHT : AMBER];
+        int px = 744 - w, py = y + 5;
+        if (m.error) {
+            for (int k = 0; k < wide; k++) fill(x + k, y + 25 - (k / 5 % 2 ? 4 - k % 5 : k % 5) * 3 / 4, 1, 2, colour);
+            const int middle = x + std::min(wide / 2, 34), under = cursorRow - scroll + TOP;
+            const bool above = y + 35 + h > bottom || (under > row && screen.oy + under * screen.ch < y + 35 + h);
+            px = std::clamp(middle + 24, 30, 744 - w);
+            py = above && y - h - 7 >= top - 4 ? y - h - 7 : y + 35;
+            const int end = py > y ? py + 9 : py + h - 9;          // the way there
+            if (py > y) fill(middle, y + 27, 2, end - y - 27, colour);
+            else fill(middle, end, 2, y + 3 - end, colour);
+            if (px > middle) fill(middle, end, px - middle, 2, colour);
+        }
+        fill(px - 3, py - 3, w + 6, h + 6, BACK);
+        for (int j = 0; j < 6; j++) fill(px, py + j, w - 6 + j, 1, colour);
+        fill(px, py + 6, w, h - 6, colour);
+        if (m.error && px <= x + 40) fill(x + std::min(wide / 2, 34), py > y ? py - 3 : py + h, 2, 3, colour);
+        for (size_t k = 0; k < says.size(); k++) screen.small(px + 4, py + 1 + 18 * int(k), says[k], BACK, true);
+        tips.push_back({text, px, py, w, h});
     }
 }
 
@@ -94,10 +181,21 @@ inline void App::drawNoDial(int c, int row) {
     for (int end : {x, x + w - 1}) screen.box(end, y - 4, 1, 9, PALETTE[DIM]);
 }
 
-// The line above the panel is the sound itself, and flat in silence.
+// The line above the panel is the sound itself, and flat in silence. In a
+// pause it is striped, and says for how long.
 inline void App::drawSoundLine(int from, int to) {
     auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
     for (int c = from; c < to; c++) screen.put(c, knobTop(), U' ', DIM);
     const int x = screen.ox + from * screen.cw, w = (to - from) * screen.cw, y = screen.oy + knobTop() * screen.ch + 14;
+    if (heldSince) {
+        auto small = [this](int px, int py, const string& s, uint32_t c, bool bold) { screen.small(px, py, s, c, bold); };
+        char time[32];
+        const int seconds = int(now() - heldSince);
+        snprintf(time, sizeof time, "HOLD %d:%02d", seconds / 60, seconds % 60);
+        const int px = x + w - plateWidth(time), py = y - 14;
+        stripes(fill, x, py + 8, px - 9 - x, 12, PALETTE[AMBER], 12, 5);
+        plate(fill, small, px, py + 5, time, PALETTE[BRIGHT]);
+        return;
+    }
     if (page != CODE_PAGE || !trace(fill, x, y, w, 13, 2, PALETTE[AMBER])) fill(x, y - 1, w, 2, PALETTE[DIM]);
 }

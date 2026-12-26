@@ -24,17 +24,23 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `menus.hpp` | The bars at the top and the bottom of every page |
 | `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
 | `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
-| `finder.hpp` | What surrounds the code: levels, stripes, corners; and the dials |
+| `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 
 A part is a name at the left edge with the lines indented under it. Bright is the
-part you are in, amber is playing, dim is muted or not started. The bar at the left
-of a playing part shows how loud it is, up to -6 dB. A muted part has stripes. The
-part you are in has corners around it, and says `CHANGED` until you run it again.
-The line above the panel is the sound that comes out.
+part you are in, amber is playing, dim is muted or not started. The six steps at
+the left edge of the screen show how loud a playing part is, up to -6 dB. A muted
+part has stripes. The part you are in has corners around it, and says `CHANGED`
+until you run it again. When you run it, light runs down through it once.
+The line above the panel is the sound that comes out. In a pause it is striped on
+every page, and says for how long.
+
+A mistake has a wavy line under the word, and says why on a plate that floats over
+the code: `NO SETTING CALLED HURY. HURRY?` It goes when you change the part, or
+when you tap it.
 
 | | Keyboard on the Pi | From a terminal |
 | --- | --- | --- |
@@ -49,9 +55,10 @@ The line above the panel is the sound that comes out.
 | Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
 | Sound page, scanner, and back | Ctrl+O, Ctrl+N | the same |
 
-The bar at the bottom shows these keys without the Ctrl: `[space]` is Ctrl+Space.
+The bar at the bottom shows these keys without the Ctrl: `space` is Ctrl+Space.
 The light in the top bar flashes on every beat, stays on in a pause and is off
-when nothing plays.
+when nothing plays. The small bars next to it are how busy the sound engine was in
+the last minute; twice as high is four times as much.
 
 An opening bracket brings its closing one along, and goes around a selection.
 
@@ -65,7 +72,8 @@ controllers are kept in `~/.config/slop2/settings`.
 | Tap left of a part | Run it, then mute and unmute it |
 | Drag the code up or down | Scroll |
 | Drag a knob sideways | Change that value in the code, live if it is playing |
-| Pull a line from a dim square at the right to a word | That knob turns it from now on |
+| Pull a line from a dim square at the right to a word | That knob turns it from now on. Every word that it can go to has corners |
+| Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
 | Tap `part`, `knobs` or `keys` | What the panel under the code shows |
@@ -91,11 +99,17 @@ them. Not possible yet: `superfm`, and parts with `n`, `loopat` or `unit`.
 | Drag an effect onto another | Take its place |
 | Drag a knob sideways | Turn it; an orange `~env` is how much `env` moves the knob before it |
 | Tap the left or right of a list or a whole number | One step |
-| Tap the line above more than 8 knobs | The next ones |
+| Tap the line above the knobs, if it says `1/2` | The next ones |
+| Tap or slide along the keys at the bottom | Hear those notes |
+| Tap `keys` | Put the keys away, or back. There is room for 8 knobs without them |
 | Tap a name or `+ new` | Another sound, a new one |
 
-`try` (Ctrl+E) plays one note, `remove` (Ctrl+D) takes the module away. The page
-takes about 5% of one core while music plays, 8% while turning knobs.
+`try` (Ctrl+E) plays one note, `remove` (Ctrl+D) takes the module away. The keys
+light up with the notes of this sound, and move to where they are. Behind the curve
+of a filter are the frequencies that are in the sound right now, up to 6 kHz, and a
+dot runs along an envelope with every note. An orange module that moves nothing is
+dark and says `NOT CONNECTED`. The page takes about 16% of one core while music
+plays, of which the keys are 1.5%.
 
 At the start a line sweeps down and leaves the code behind, in under a second.
 Any key or touch skips it. Until the sound is ready, a panel in place of the
@@ -133,6 +147,9 @@ of the sound page opens it too.
 | `cut into` | How many slices |
 | One of the 16 steps | Play the picked slice there, or nothing |
 | `+ new` | Add a part that plays this sample |
+
+Under every name is how loud that sample is from start to end. A step lights up when
+it plays and fades slowly.
 
 Trying samples changes nothing in the code. The steps are a `slice` line in the
 part, like `slice 8 0 3 ~ 5`, and take over its rhythm. Slices written by hand in

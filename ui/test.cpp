@@ -417,7 +417,7 @@ static void testKeys() {
     same(key("key 5 hold\n  hurry 2"), "5 hold|+", "key hold");
     same(key("key 5 hold bass\n  lpf 300"), "5 hold|bass+", "key hold a part");
     same(key("key 5 hold"), "1.1: say what happens while it is held on the next line, indented", "hold nothing");
-    same(key("key 5 hold\n  hury 2"), "2.3: I don't know the word hury. Did you mean hurry?", "a mistake under a key");
+    same(key("key 5 hold\n  hury 2"), "2.3: no setting called hury. hurry?", "a mistake under a key");
     same(key("key 1 stop"), "1.5: there are keys 2 to 12, like: key 3 mute bass", "key 1 is for help");
     same(key("key 3 dance"), "1.7: a key can't dance. It can: mute, solo, run, hold, tap tempo, type, play, stop", "key dance");
     same(key("key 3 mute"), "1.7: mute needs the name of a part, like: key 3 mute bass", "mute nothing");
@@ -512,7 +512,9 @@ static void testPatches() {
     }
 
     same(wrong("synth"), "1.1: a synth needs a name, like: synth hauler", "no name");
-    same(wrong("synth a\n  swa .5").substr(0, 36), "2.3: I don't know the module swa. Th", "module");
+    same(wrong("synth a\n  swa .5"), "2.3: no module called swa. saw?", "module");
+    same(wrong("synth a\n  zzzz .5").substr(0, 37), "2.3: no module called zzzz. There are", "module like no other");
+    same(wrong("synth a\n  lpf\n    rse .5"), "3.5: lpf has no rse. res?", "dial, misspelled");
     same(wrong("synth a\n  saw\n    res .5"), "3.5: saw has no res. It has: octave, tune, detune, into", "dial");
     same(wrong("synth a\n  saw 3"), "2.7: level goes from 0 to 1", "range");
     same(wrong("synth a\n  saw\n  lpf 900 follow env .5"), "3.18: there is no mover called env here. Add a line like: env", "no mover");
@@ -640,7 +642,7 @@ int main() {
     same(show(Compiler::compile({"tempo 124"}).tempo), "124", "tempo");
 
     // Mistakes
-    same(play("a: bd\n  romo .2", ""), "line 2.3: I don't know the word romo. Did you mean room?", "misspelled word");
+    same(play("a: bd\n  romo .2", ""), "line 2.3: no setting called romo. room?", "misspelled word");
     same(play("a: bd [cp", ""), "line 1.7: this [ is never closed with ]", "open bracket");
     same(play("a: bd ]", ""), "line 1.7: this ] closes nothing", "closing bracket");
     same(play("a: bd\n  room", ""), "line 2.3: room needs a value after it", "no value");

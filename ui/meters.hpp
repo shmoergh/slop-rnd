@@ -86,7 +86,26 @@ inline bool App::hearMeters(const uint8_t* p, size_t n) {
     for (float f : wave) most = std::max(most, std::fabs(f));
     if (most > 0.001f) loudAt = now();
     peak = std::max(double(most), peak * 0.9);
+    if (page == SOUND_PAGE) analyse();
     return true;
+}
+
+// How much of each frequency is in the wave. It falls slower than it rises.
+inline void App::analyse() {
+    std::vector<std::complex<float>> f(size_t(POINTS), 0);
+    for (size_t i = 0; i < wave.size(); i++) f[i] = wave[i] * (.5f - .5f * std::cos(2 * float(M_PI) * float(i) / float(wave.size())));
+    Landscape::transform(f);
+    for (size_t i = 0; i < spectrum.size(); i++) {
+        const float loud = 20 * std::log10(std::abs(f[i]) * 4 / POINTS + 1e-6f);
+        spectrum[i] = std::max(std::clamp((loud + 66) / 54, 0.f, 1.f), spectrum[i] * .8f);
+    }
+}
+
+inline double App::heardAround(double hz) const {
+    const double at = hz / 12000 * POINTS;
+    const size_t i = size_t(at);
+    if (now() - loudAt > .4 || i + 1 >= spectrum.size()) return 0;
+    return spectrum[i] + (spectrum[i + 1] - spectrum[i]) * (at - double(i));
 }
 
 // The wave from left to right, held still by starting where it goes up. False when there is silence.

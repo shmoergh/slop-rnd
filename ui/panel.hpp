@@ -115,7 +115,7 @@ inline void App::playKey(int number, bool down, int as) {
         return;
     }
     if (key.action == "mute") toggle(b.first);
-    else if (key.action == "run") runBlock(b.first);
+    else if (key.action == "run") launch(b.first);
     else if (key.action == "solo") solo(key.part);
     else if (key.action == "hold") player.hold(as, key.hold, key.part);
     else if (key.action == "tap") tapTempo();

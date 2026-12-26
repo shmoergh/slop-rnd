@@ -157,26 +157,12 @@ static const std::set<std::string> CHANGES = {
 static const std::set<std::string> SOURCES = {"sound", "notes", "note", "chords", "chord", "n", "rhythm", "euclid", "scale", "root"};
 static const std::set<std::string> MOVEMENTS = {"sine", "cosine", "saw", "isaw", "tri", "square", "rand", "drift", "knob"};
 
-// How many slips of the finger lie between two words: a wrong, missing, extra
-// or swapped letter.
-inline size_t distance(const std::string& a, const std::string& b) {
-    std::vector<std::vector<size_t>> d(a.size() + 1, std::vector<size_t>(b.size() + 1));
-    for (size_t i = 0; i <= a.size(); i++)
-        for (size_t j = 0; j <= b.size(); j++) {
-            if (!i || !j) { d[i][j] = i + j; continue; }
-            d[i][j] = std::min({d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1])});
-            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = std::min(d[i][j], d[i - 2][j - 2] + 1);
-        }
-    return d[a.size()][b.size()];
-}
-
+// ". hurry?" for hury, or nothing
 inline std::string didYouMean(const std::string& word) {
-    std::string best;
-    size_t least = word.size() > 4 ? 3 : 2;    // so many mistakes are too many
-    auto look = [&](const std::string& w) { size_t d = distance(word, w); if (d < least) { least = d; best = w; } };
-    for (auto* words : {&SOURCES, &CHANGES, &BLOCKS}) for (auto& w : *words) look(w);
-    for (auto& c : CONTROLS) look(c.first);
-    return best.empty() ? "" : ". Did you mean " + best + "?";
+    std::vector<std::string> all;
+    for (auto* words : {&SOURCES, &CHANGES, &BLOCKS}) all.insert(all.end(), words->begin(), words->end());
+    for (auto& c : CONTROLS) all.push_back(c.first);
+    return guess(word, all);
 }
 
 // ---------------------------------------------------------------- Values
@@ -533,7 +519,7 @@ private:
         while (i < l.size() && Reader::wordy(l[i])) i++;
         out.word = l.substr(out.indent, i - out.indent);
         if (out.word.empty()) fail(std::string("a line starts with a word, not ") + l[out.indent], n, out.indent);
-        if (!known(out.word)) fail("I don't know the word " + out.word + didYouMean(out.word), n, out.indent);
+        if (!known(out.word)) fail("no setting called " + out.word + didYouMean(out.word), n, out.indent);
         out.from = i;
         out.to = l.size();
         if (!BLOCKS.count(out.word)) return out;

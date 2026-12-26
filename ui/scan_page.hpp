@@ -381,7 +381,7 @@ inline ScanView App::scanView() {
             while (k < s.words.size() && s.words[k].first != l.from + shift) k++;
             if (k == s.words.size()) continue;
             const size_t place = k * 16 / s.words.size();
-            if (!s.byHand && l.end > drawn) v.lit[place] = true;
+            if (!s.byHand && l.end > drawn) padAt[place] = drawn;
             const int piece = atoi(plain(lines[at]).substr(size_t(s.words[k].first), size_t(s.words[k].second - s.words[k].first)).c_str());
             from = double(piece % s.pieces) / s.pieces;
             to = from + 1. / s.pieces;
@@ -389,6 +389,7 @@ inline ScanView App::scanView() {
         const double head = v.from + from * (v.to - v.from) + (drawn - l.start) / seconds;
         if (head < v.from + to * (v.to - v.from)) v.heads.push_back(head);
     }
+    for (size_t i = 0; i < padAt.size(); i++) v.glow[i] = std::clamp(1 - (drawn - padAt[i]) / AFTERGLOW, 0.0, 1.0);
     return v;
 }
 
@@ -414,22 +415,55 @@ inline std::vector<App::Item> App::items(int list) const {
     return all;
 }
 
+// How loud a sample is from its start to its end, or nothing yet.
+inline const App::Outline* App::outline(const string& name, int n) {
+    if (outlining.valid() && outlining.wait_for(std::chrono::seconds(0)) == std::future_status::ready) outlines[outlined] = outlining.get();
+    const auto& files = sampleFiles(name);
+    if (files.empty()) return nullptr;
+    const string path = sampleFolder() + name + "/" + files[size_t(n) % files.size()];
+    auto it = outlines.find(path);
+    if (it != outlines.end()) return &it->second;
+    if (outlining.valid()) return nullptr;
+    outlined = path;
+    outlining = std::async(std::launch::async, [path] {
+        const std::vector<float> signal = readWave(path, true).signal;
+        Outline peaks(120);
+        float most = 1e-6f;
+        for (size_t i = 0; i < signal.size(); i++) {
+            float& p = peaks[i * peaks.size() / signal.size()];
+            p = std::max(p, std::fabs(signal[i]));
+            most = std::max(most, p);
+        }
+        for (float& p : peaks) p /= most;
+        return peaks;
+    });
+    return nullptr;
+}
+
 inline void App::drawScan() {
     auto write = [this](Canvas& c, int x, int y, const string& s, Colour colour, bool bold) { screen.text(c, x, y, decode(s), colour, bold); };
     auto small = [this](Canvas& c, int x, int y, const string& s, uint32_t colour, bool bold) { screen.small(c, x, y, s, colour, bold); };
     Scanner::draw(board, landscape(), scanView(), write, small);
     screen.cover(board, BOARD);
+    screen.uncover(1);
     drawNames();
     const int top = knobTop();
     const Text place = decode(std::to_string(indexOf(0) + 1) + "/" + std::to_string(sampleNames().size()));
     screen.text(LEFT, top, U"samples", BRIGHT, true);
-    for (int c = LEFT + 8; c < screen.cols - LEFT - int(place.size()) - 1; c++) screen.put(c, top, U'─', DIM);
+    drawSoundLine(LEFT + 8, screen.cols - LEFT - int(place.size()) - 1);
     screen.text(screen.cols - LEFT - int(place.size()), top, place, DIM);
     for (int list = 0; list < 2; list++) {
         const int row = top + (list ? 6 : 3), here = indexOf(list);
         for (const Item& i : items(list)) {
             screen.text(i.from, row, i.text, i.index == here ? BRIGHT : DIM, i.index == here);
-            for (int c = 0; i.index == here && c < int(i.text.size()); c++) screen.put(i.from + c, row + 1, U'━', BRIGHT);
+            const Outline* o = outline(list ? look.name : sampleNames()[size_t(i.index)], list || i.index == here ? (list ? i.index : look.n) : 0);
+            const int bars = int(i.text.size()) * screen.cw / 4, x = screen.ox + i.from * screen.cw, middle = screen.oy + row * screen.ch + 43;
+            for (int k = 0; o && k < bars; k++) {
+                float most = 0;
+                for (size_t p = o->size() * size_t(k) / size_t(bars); p < o->size() * size_t(k + 1) / size_t(bars); p++) most = std::max(most, (*o)[p]);
+                const int high = 1 + int(std::lround(most * 11));
+                screen.box(x + 4 * k, middle - high, 2, 2 * high, PALETTE[i.index == here ? BRIGHT : DIM]);
+            }
         }
     }
 }

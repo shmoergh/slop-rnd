@@ -368,7 +368,7 @@ inline void App::newSynth() {
     say(U"use it in a part: sound " + decode(name));
 }
 
-inline void App::strike() {
+inline void App::strike(double key) {
     loudAt = std::max(loudAt, now() - 1);      // look at the wave often from now on
     if (!started) { say(U"the sound is still starting"); return; }
     if (patch.name.empty()) return;
@@ -378,7 +378,7 @@ inline void App::strike() {
     if (!draft.part.empty()) heard.name = "preview0";      // not known by its name yet
     player.synth(measured(heard));
     for (const Module& m : patch.modules) if (m.kind->ready && m.dials.size() > 2 && m.kind->dials.back().word != "tune") sampled = true;
-    player.strike(heard.name, sampled ? 60 : 48, 0.4);
+    player.strike(heard.name, key >= 0 ? key : sampled ? 60 : 48, 0.4);
 }
 
 inline bool App::quiet() const {
@@ -456,8 +456,8 @@ inline std::vector<App::Slot> App::slots() const {
 
 // The knob at a place on the screen, or -1.
 inline int App::slotAt(int row, int column) const {
-    if (row <= knobTop() || row >= buttonTop()) return -1;
-    int k = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + knobPage * 8;
+    if (row <= knobTop() || row >= (pianoOn() ? knobTop() + 5 : buttonTop())) return -1;
+    int k = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + knobPage * perPage();
     return k < int(slots().size()) ? k : -1;
 }
 
@@ -523,12 +523,19 @@ inline void App::soundFinger(int row, int column) {
         dragSlot = -1;
         dragFrom.clear();
         if (patch.name.empty()) return;
+        pianoKey = pianoOn() ? pianoAt(finger.x, finger.y) : -1;
+        if (pianoKey >= 0) { strike(pianoKey); return; }
         if (row >= BOARD && row < nameRow() && !picking) {
             dragFrom = schematic.at(boardX(), boardY());
             if (dragFrom == "+") dragFrom.clear();
         }
         dragSlot = slotAt(row, column);
         if (dragSlot >= 0) dragAmount = slotAmount(slots()[size_t(dragSlot)]);
+    } else if (pianoKey >= 0) {                // from key to key
+        const int key = finger.down ? pianoAt(finger.x, finger.y) : -1;
+        if (key >= 0 && key != pianoKey) strike(key);
+        if (key >= 0 || !finger.down) pianoKey = key;
+        if (!finger.down) finger.ours = false;
     } else if (finger.down && finger.ours) {
         if (std::abs(finger.x - finger.x0) + std::abs(finger.y - finger.y0) > 14 && !finger.moved) {
             finger.moved = true;
@@ -585,7 +592,12 @@ inline void App::soundTap(int row, int column, int slot) {
                 picking = 0;
                 return;
             }
-    } else if (row == knobTop() && slots().size() > 8) knobPage = (knobPage + 1) % (int(slots().size() + 7) / 8);
+    } else if ((row == knobTop() || row == knobTop() + 1) && column >= screen.cols - LEFT - 5 && !patch.name.empty()) {
+        settings["piano"] = pianoOn() ? "off" : "on";
+        saveSettings();
+        knobPage = 0;
+        screen.uncover(1);
+    } else if (row == knobTop() && int(slots().size()) > perPage()) knobPage = (knobPage + 1) % ((int(slots().size()) + perPage() - 1) / perPage());
     else if (slot >= 0) {                  // a tap goes one step through a list
         const Slot s = slots()[size_t(slot)];
         const Dial& d = patch.find(selected)->kind->dials[s.dial];
@@ -669,7 +681,7 @@ inline void App::drawSound() {
     else {
         schematic.arrange(patch, board.width, board.height);
         auto small = [this](Canvas& c, int x, int y, const string& s, uint32_t colour, bool bold) { screen.small(c, x, y, s, colour, bold); };
-        schematic.draw(board, patch, selected, l, drawn, write, small);
+        schematic.draw(board, patch, selected, l, drawn, write, small, [this](double hz) { return heardAround(hz); });
         drawScope();
         const Schematic::Box* b = schematic.find(dragFrom);
         if (b && finger.moved) {
@@ -684,6 +696,8 @@ inline void App::drawSound() {
 
     drawNames();
     drawSlots(l);
+    if (pianoOn() && !patch.name.empty()) drawPiano();
+    else screen.uncover(1);
 }
 
 // The sound that comes out, where the modules leave room for it.
@@ -749,22 +763,28 @@ inline void App::drawSlots(const Live& l) {
         from += int(m->id.size()) + 1;
     }
     int end = screen.cols - LEFT;
-    if (all.size() > 8) {
-        Text more = decode(std::to_string(knobPage + 1) + "/" + std::to_string((all.size() + 7) / 8));
+    const size_t per = size_t(perPage());
+    if (m) {
+        screen.text(end - 4, top, U"keys", pianoOn() ? BRIGHT : DIM, pianoOn());
+        end -= 5;
+    }
+    if (all.size() > per) {
+        Text more = decode(std::to_string(knobPage + 1) + "/" + std::to_string((all.size() + per - 1) / per));
         screen.text(end - int(more.size()), top, more, BRIGHT);
         end -= int(more.size()) + 1;
     }
-    drawSoundLine(from, end);
-    if (m && all.size() <= 8) {
+    if (m && all.size() <= per) {
         const string label = Schematic::label(patch, m->id);
         auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
         auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
         plate(fill, small, screen.ox + end * screen.cw - plateWidth(label), screen.oy + top * screen.ch + 5, label, PALETTE[m->is(Kind::MOVER) ? ORANGE : DIM]);
+        end -= (plateWidth(label) + 8) / screen.cw + 1;
     }
-    for (size_t i = size_t(knobPage) * 8; m && i < all.size() && i < size_t(knobPage + 1) * 8; i++) {
+    drawSoundLine(from, end);
+    for (size_t i = size_t(knobPage) * per; m && i < all.size() && i < size_t(knobPage + 1) * per; i++) {
         const Dial& d = m->kind->dials[all[i].dial];
         const Position& p = m->dials[all[i].dial];
-        const int at = int(i % 8), c = LEFT + at % 4 * 14, r = top + 2 + at / 4 * 3;
+        const int at = int(i % per), c = LEFT + at % 4 * 14, r = top + 2 + at / 4 * 3;
         const bool wire = all[i].follow >= 0;
         if (d.curve == Dial::CHOICE) {
             screen.text(c, r, decode(d.word), AMBER);
@@ -782,4 +802,57 @@ inline void App::drawSlots(const Live& l) {
         drawDial(c, r, amount, middle, wire ? ORANGE : AMBER, wire ? "-1" : shortNumber(d.low), "", wire ? "1" : shortNumber(d.high),
                  moved ? Schematic::standing(patch, *m, all[i].dial, l) : -1);
     }
+}
+
+// ---- the keys under it
+
+// The note at a place on the screen, or -1.
+inline int App::pianoAt(int x, int y) const {
+    if (y < PIANO - 10 || y >= PIANO + 70 || x < 29 || x >= 771) return -1;
+    static const int notes[] = {0, 2, 4, 5, 7, 9, 11};
+    const double at = (x - 29) / 26.5;
+    if (y < PIANO + 34) {                      // the black ones are in front
+        const int left = int(std::floor(at + .5)) - 1;       // the white one before the closest gap
+        if (left >= 0 && left < WHITE - 1 && std::fabs(at - left - 1) < .42 && left % 7 != 2 && left % 7 != 6) return pianoFrom + left / 7 * 12 + notes[left % 7] + 1;
+    }
+    const int white = std::clamp(int(at), 0, WHITE - 1);
+    return pianoFrom + white / 7 * 12 + notes[white % 7];
+}
+
+inline void App::drawPiano() {
+    static const int notes[] = {0, 2, 4, 5, 7, 9, 11};
+    static const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    if (!piano.width) piano.resize(screen.cols * screen.cw, 3 * screen.ch);
+    std::set<int> lit;
+    const int last = pianoFrom + WHITE / 7 * 12;
+    for (const Hit& h : hits) {
+        if (h.start > drawn || drawn > h.start + std::max(h.length, .12)) continue;
+        for (double k : h.keys) {
+            const int key = int(std::lround(k));
+            lit.insert(key);
+            // The keys go to where the notes are
+            if ((key >= pianoFrom && key < last) || drawn - pianoMoved < 2) continue;
+            pianoFrom = std::clamp(key < pianoFrom ? int(std::floor(key / 12.)) * 12 : int(std::floor(key / 12.)) * 12 - 36, 0, 84);
+            pianoMoved = drawn;
+        }
+    }
+    if (pianoKey >= 0) lit.insert(pianoKey);
+    const int left = 29 - screen.ox, top = PIANO - screen.oy - pianoRow() * screen.ch;
+    piano.fill(0, 0, piano.width, piano.height, BACK);
+    auto place = [&](int white) { return left + int(std::lround(white * 26.5)); };
+    for (int i = 0; i < WHITE; i++) {
+        const int key = pianoFrom + i / 7 * 12 + notes[i % 7], x = place(i), w = place(i + 1) - x - 3;
+        const bool on = lit.count(key);
+        piano.fill(x, top, w, 56, on ? PALETTE[BRIGHT] : 0x1C1200);
+        piano.fill(x, top + 55, w, 2, PALETTE[on ? AMBER : DIM]);
+        if (on || i % 7 == 0) screen.small(piano, x + 4, top + 37, names[key % 12] + std::to_string(key / 12 - 1), on ? BACK : PALETTE[DIM], on);
+    }
+    for (int i = 0; i < WHITE - 1; i++) {
+        if (i % 7 == 2 || i % 7 == 6) continue;
+        const int key = pianoFrom + i / 7 * 12 + notes[i % 7] + 1, x = place(i + 1) - 9;
+        const bool on = lit.count(key);
+        piano.fill(x - 1, top, 17, 33, BACK);
+        piano.fill(x, top, 15, 32, on ? PALETTE[BRIGHT] : FAINT);
+    }
+    screen.cover(piano, pianoRow(), 1);
 }

@@ -39,10 +39,20 @@ inline void App::drawHeader() {
     std::vector<std::pair<Text, bool>> words;
     if (!started) words = {{U"starting", false}};
     else {
-        char tempo[32], load[32];
+        char tempo[32], percent[32];
         snprintf(tempo, sizeof tempo, "%g", std::round(player.tempo() * 10) / 10);
-        snprintf(load, sizeof load, "%.0f%%", cpu);
-        if (cpuTime > now() - 4) words = {{decode(load), true}, {U"cpu ", false}};
+        snprintf(percent, sizeof percent, "%.0f%%", cpu);
+        if (cpuTime > now() - 4) {
+            // The last minute of it, as bars. Twice as high is four times as much.
+            const Text number = decode(percent);
+            const int bars = x(screen.cols - LEFT) - std::max(int(number.size()), 3) * screen.cw - 69;
+            for (int i = 0; i < MINUTE; i++) {
+                const int high = std::min(16, int(std::ceil(std::sqrt(loads[size_t(i)] / 100) * 16)));
+                header.fill(bars + 4 * i, 38 - high, 3, high, BACK);
+            }
+            header.fill(bars, 39, 4 * MINUTE - 1, 1, BACK);
+            words = {{number, true}, {Text(size_t(std::max(3 - int(number.size()), 0)) + 5, U' '), false}};
+        }
         else words = {{U"no audio", false}};
         words.insert(words.end(), {{U"  ", false}, {U" bpm", false}, {decode(tempo), true}});
     }
@@ -67,7 +77,7 @@ inline void App::drawButtons(const string& part) {
     const Player::State state = player.state();
     const Text names[] = {sound ? U"try" : U"run", scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",
                           state == Player::PLAYING && !playing.empty() ? U"pause" : U"play", U"stop", U"undo"};
-    const Text keys[] = {own ? U"[enter]" : U"[E]", sound && !scan ? U"[D]" : own && !sound ? U"[M]" : U"[T]", own ? U"[space]" : U"[P]", own ? U"[.]" : U"[K]", U"[Z]"};
+    const Text keys[] = {own ? U"enter" : U"E", sound && !scan ? U"D" : own && !sound ? U"M" : U"T", own ? U"space" : U"P", own ? U"." : U"K", U"Z"};
 
     constexpr int BAR = 84, TEXT = 14, STEP = 11;
     const int above = screen.oy + buttonTop() * screen.ch;
@@ -81,13 +91,15 @@ inline void App::drawButtons(const string& part) {
     auto lit = [&](int i) { return (i == 2 && plays) || (i == pressed && now() < pressedUntil); };
     for (int i = 0; i < 5; i++) {
         const int x = screen.ox + (LEFT + i * STEP) * screen.cw, w = STEP * screen.cw;
+        uint32_t light = PALETTE[DIM];
         if (lit(i)) {                         // lit while it plays, with a corner cut off
-            const uint32_t light = PALETTE[i == 2 && plays && i == pressed && now() < pressedUntil ? AMBER : BRIGHT];
+            light = PALETTE[i == 2 && plays && i == pressed && now() < pressedUntil ? AMBER : BRIGHT];
             footer.fill(x - screen.cw, top, w, BAR - 14, light);
             for (int j = 0; j < 14; j++) footer.fill(x - screen.cw + j, top + BAR - 14 + j, w - j, 1, light);
         } else if (i && !lit(i - 1)) footer.fill(x - screen.cw - 1, top + 16, 2, 52, BACK);
         screen.text(footer, x, top + TEXT, names[i], BACK, true);
-        screen.text(footer, x, top + TEXT + screen.ch, keys[i], BACK);
+        footer.fill(x - 8, top + 44, int(keys[i].size()) * screen.cw + 16, 25, BACK);        // its key
+        screen.text(footer, x, top + TEXT + screen.ch, keys[i], light);
         sign(fill, signs[i], x + 112, top + TEXT + 7, BACK);
     }
     if (intro) uncoverFromLeft(footer, App::part(drawn - introSince, SWEEP - 0.3, 0.5));

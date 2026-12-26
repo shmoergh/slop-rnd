@@ -26,6 +26,27 @@ struct Mistake {
     int line, column;
 };
 
+// How many slips of the finger lie between two words: a wrong, missing, extra
+// or swapped letter.
+inline size_t distance(const std::string& a, const std::string& b) {
+    std::vector<std::vector<size_t>> d(a.size() + 1, std::vector<size_t>(b.size() + 1));
+    for (size_t i = 0; i <= a.size(); i++)
+        for (size_t j = 0; j <= b.size(); j++) {
+            if (!i || !j) { d[i][j] = i + j; continue; }
+            d[i][j] = std::min({d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1])});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = std::min(d[i][j], d[i - 2][j - 2] + 1);
+        }
+    return d[a.size()][b.size()];
+}
+
+// The closest of some words, as ". hurry?", or nothing when none is close.
+inline std::string guess(const std::string& word, const std::vector<std::string>& all) {
+    std::string best;
+    size_t least = word.size() > 4 ? 3 : 2;    // so many mistakes are too many
+    for (const std::string& w : all) { const size_t d = distance(word, w); if (d < least) { least = d; best = w; } }
+    return best.empty() ? "" : ". " + best + "?";
+}
+
 // ---------------------------------------------------------------- Modules
 
 struct Dial {
@@ -542,7 +563,11 @@ private:
         if (!k) {
             std::vector<std::string> known;
             for (const Kind& kind : kinds()) if (!kind.ready) known.push_back(kind.word);
-            fail("I don't know the module " + words[0].text + ". There are: " + list(known) + ", and synths like supersaw", n, words[0].at);
+            std::vector<std::string> all;
+            for (const Kind& kind : kinds()) all.push_back(kind.word);
+            const std::string close = guess(words[0].text, all);
+            if (!close.empty()) fail("no module called " + words[0].text + close, n, words[0].at);
+            fail("no module called " + words[0].text + ". There are: " + list(known) + ", and synths like supersaw", n, words[0].at);
         }
         if (out.modules.size() >= Patch::MOST) fail("a synth has at most 16 modules", n, words[0].at);
         if (k->role == Kind::SPACE || k->role == Kind::OUT)
@@ -580,6 +605,8 @@ private:
         std::vector<std::string> known;
         for (size_t i = m.kind->bare ? 0 : 1; i < m.dials.size(); i++) known.push_back(m.kind->dials[i].word);
         if (m.is(Kind::SOURCE)) known.push_back("into");
+        const std::string close = guess(w, known);
+        if (!close.empty()) fail(m.kind->word + " has no " + w + close, n, words[0].at);
         fail(m.kind->word + " has no " + w + (known.empty() ? "" : ". It has: " + list(known)), n, words[0].at);
     }
 

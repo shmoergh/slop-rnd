@@ -188,8 +188,8 @@ written, so a word can't freeze the instrument.
 ### Mistakes
 
 - A part with an error keeps playing its last working version. *Exists.*
-- The message is under the line, says what is wrong in plain words, and suggests
-  a fix where there is one. *Exists in part.*
+- The message floats at the word, says what is wrong in plain words, and suggests
+  a fix where there is one. *Exists.*
 - Everything can be undone, by touch and knob too. *Exists for touch.*
 
 ## 5. Sound

@@ -67,7 +67,7 @@ inline bool App::plugAt(int x, int y, Plug& p) const {
         const int at = layout[size_t(r + scroll)].line;
         const double away = std::fabs((y - screen.oy) / double(screen.ch) - (TOP + r + .5));
         Block b;
-        if (away >= best || at < 0 || !blockAt(at, b)) continue;
+        if (away >= best || !blockAt(at, b)) continue;
         int taken = 0;
         Socket s;
         if (findSocket(plainLines(blockText(b)), size_t(at - b.first), s, &taken)) { best = away; p = {b, s, {}}; }
@@ -160,13 +160,18 @@ inline bool App::rowOf(int at, size_t column, int& row, int& left) const {
 
 inline void App::drawSquares() {
     const int top = screen.oy + TOP * screen.ch, bottom = screen.oy + codeBottom() * screen.ch;
-    // A line from a square to the end of a word, and light behind the word
-    auto wire = [&](int knob, int at, size_t from, size_t to, uint32_t colour, int thick, Colour light) {
+    auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
+    auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
+    auto around = [&](int row, int column, size_t size, int arm, int thick, Colour c) {
+        corners(fill, screen.ox + column * screen.cw - 3, screen.oy + row * screen.ch + 2, int(size) * screen.cw + 6, 25, arm, thick, PALETTE[c]);
+    };
+    // A line from a square to the end of a word, and light behind the word if it is connected
+    auto wire = [&](int knob, int at, size_t from, size_t to, uint32_t colour, int thick, Colour light, bool connected = true) {
         int row, left;
         if (!rowOf(at, from, row, left)) return;
         const int right = left + int(to - from);
         const bool seen = row >= TOP && row < codeBottom();
-        if (seen) for (int c = left; c < right; c++) {
+        if (seen && connected) for (int c = left; c < right; c++) {
             Cell& cell = screen.at(c, row);
             cell.colour = light;
             cell.inverse = true;
@@ -191,12 +196,23 @@ inline void App::drawSquares() {
             const Visual& v = layout[size_t(r - TOP + scroll)];
             Block b;
             Socket s;
-            if (v.line < 0 || v.from || !blockAt(v.line, b) || !findSocket(plainLines(blockText(b)), size_t(v.line - b.first), s)) continue;
-            for (size_t c = s.from; c < s.to; c++) screen.at(CODE + int(c), r).glow = HELD;
+            if (v.from || !blockAt(v.line, b) || !findSocket(plainLines(blockText(b)), size_t(v.line - b.first), s)) continue;
+            around(r, CODE + int(s.from), s.to - s.from, 5, 1, DIM);
         }
         Plug p;
-        if (plugAt(finger.x, finger.y, p)) wire(square, p.block.first + p.socket.line, p.socket.from, p.socket.to, PALETTE[BRIGHT], 2, BRIGHT);
-        else screen.wire(SQUARE_X, squareY(square), finger.x, std::clamp(finger.y, top, bottom), 2, PALETTE[AMBER], top, bottom);
+        if (plugAt(finger.x, finger.y, p)) {
+            const int at = p.block.first + p.socket.line;
+            const Text& l = lines[size_t(at)];
+            wire(square, at, p.socket.from, p.socket.to, PALETTE[BRIGHT], 2, BRIGHT, false);
+            int row, left;
+            if (rowOf(at, p.socket.from, row, left) && row >= TOP && row < codeBottom()) {
+                around(row, left, p.socket.to - p.socket.from, 8, 2, BRIGHT);
+                // What it is and how far the knob would turn it, behind the line
+                const string says = upper(plain(l.substr(p.socket.from, p.socket.to - p.socket.from))) + "  " + shortNumber(p.socket.range.low) + " TO " + shortNumber(p.socket.range.high);
+                const int x = screen.ox + (left + int(l.size() - p.socket.from) + 1) * screen.cw;
+                plate(fill, small, std::min(x, 736 - plateWidth(says)), screen.oy + row * screen.ch - (row > TOP ? 9 : -5), says, PALETTE[BRIGHT]);
+            }
+        } else screen.wire(SQUARE_X, squareY(square), finger.x, std::clamp(finger.y, top, bottom), 2, PALETTE[AMBER], top, bottom);
     }
     for (int k = 1; k <= SQUARES; k++) {
         const bool on = used.count(k) || (k == square && pulling), bright = k == square || now() - turnedAt[size_t(k)] < 0.4;

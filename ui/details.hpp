@@ -75,6 +75,19 @@ template <class Fill, class Small> void plate(const Fill& fill, const Small& sma
     small(x + 4, y + 1, s, ink, true);
 }
 
+template <class Fill> void disc(const Fill& fill, int x, int y, int r, uint32_t colour) {
+    for (int j = -r; j <= r; j++) {
+        const int half = int(std::sqrt(r * r + r * .8 - j * j));
+        fill(x - half, y + j, 2 * half + 1, 1, colour);
+    }
+}
+
+// Four corners around something.
+template <class Fill> void corners(const Fill& fill, int x, int y, int w, int h, int arm, int thick, uint32_t colour) {
+    for (int cx : {x, x + w - arm}) for (int cy : {y, y + h - thick}) fill(cx, cy, arm, thick, colour);
+    for (int cx : {x, x + w - thick}) for (int cy : {y, y + h - arm}) fill(cx, cy, thick, arm, colour);
+}
+
 // The scale of a dial, with longer marks at its ends and in the middle.
 template <class Fill> void ruler(const Fill& fill, int x, int y, int w, uint32_t colour) {
     for (int i = 0; i <= 10; i++) fill(x + i * (w - 1) / 10, y, 1, i % 5 ? 5 : 8, colour);

@@ -14,7 +14,7 @@ struct ScanView {
     std::string stepsNote;                     // instead of the steps
     std::string offer;                         // a button to use this sample
     std::vector<double> heads;                 // what is being played right now, 0 to 1
-    std::vector<bool> lit = std::vector<bool>(16);
+    std::vector<double> glow = std::vector<double>(16);    // 1 while a step plays, and fading after it
 };
 
 class Scanner {
@@ -158,11 +158,14 @@ public:
         if (!v.stepsNote.empty()) { write(c, 30, STEPS + 40, v.stepsNote, DIM, false); return; }
         for (int i = 0; i < 16; i++) {
             const int x = 30 + i % 8 * 93, y = STEPS + i / 8 * (CELL + 10), piece = v.steps[size_t(i)];
-            const bool on = piece >= 0, lit = v.lit[size_t(i)];
+            const double glow = v.glow[size_t(i)];
+            const bool on = piece >= 0, lit = glow > .75;
             const uint32_t quiet = i % 4 == 0 ? PALETTE[DIM] : FAINT, edge = lit ? PALETTE[BRIGHT] : on ? PALETTE[AMBER] : quiet;
             pad(c, x, y, 87, CELL, edge);
-            if (!lit) pad(c, x + 2, y + 2, 83, CELL - 4, on ? 0x1C1200 : BACK);
-            small(c, x + 7, y + 5, (i < 9 ? "0" : "") + std::to_string(i + 1), lit ? BACK : PALETTE[DIM], false);
+            const uint32_t rest = on ? 0x1C1200 : BACK;
+            const uint32_t fill = glow > .5 ? blend(PALETTE[DIM], PALETTE[BRIGHT], glow * 2 - 1) : glow > .2 ? blend(FAINT, PALETTE[DIM], (glow - .2) / .3) : blend(rest, FAINT, glow / .2);
+            pad(c, x + 2, y + 2, 83, CELL - 4, fill);
+            small(c, x + 7, y + 5, (i < 9 ? "0" : "") + std::to_string(i + 1), lit ? BACK : PALETTE[glow > .2 ? BRIGHT : DIM], false);
             if (!on) { c.fill(x + 41, y + 40, 5, 5, quiet); continue; }
             const std::string n = std::to_string(piece);
             write(c, x + 43 - int(n.size()) * 7, y + 21, n, lit ? DARK : BRIGHT, true);

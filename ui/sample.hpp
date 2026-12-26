@@ -134,7 +134,6 @@ struct Landscape {
         return l;
     }
 
-private:
     static void transform(std::vector<std::complex<float>>& f) {
         const size_t n = f.size();
         for (size_t i = 1, j = 0; i < n; i++) {
