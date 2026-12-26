@@ -94,7 +94,7 @@ template <class Fill> void ruler(const Fill& fill, int x, int y, int w, uint32_t
 }
 
 // What a button does, 13 x 13.
-enum Sign { RUN, PLAY, PAUSE, STOP, UNDO, MUTE, REMOVE };
+enum Sign { RUN, PLAY, PAUSE, STOP, UNDO, MUTE, REMOVE, KEEP };
 template <class Fill> void sign(const Fill& fill, Sign what, int x, int y, uint32_t c) {
     auto chevron = [&](int left) { for (int j = 0; j < 13; j++) fill(left + 6 - std::abs(j - 6), y + j, 3, 1, c); };
     if (what == RUN) { chevron(x - 1); chevron(x + 5); }
@@ -102,6 +102,7 @@ template <class Fill> void sign(const Fill& fill, Sign what, int x, int y, uint3
     else if (what == PAUSE) { fill(x, y, 4, 13, c); fill(x + 8, y, 4, 13, c); }
     else if (what == STOP) fill(x, y + 1, 11, 11, c);
     else if (what == MUTE) stripes(fill, x, y + 1, 13, 11, c, 5, 2);
+    else if (what == KEEP) { fill(x, y + 5, 13, 3, c); fill(x + 5, y, 3, 13, c); }
     else if (what == REMOVE) for (int j = 0; j < 11; j++) { fill(x + j, y + 1 + j, 2, 1, c); fill(x + 10 - j, y + 1 + j, 2, 1, c); }
     else {
         for (int j = 0; j < 9; j++) fill(x + std::abs(j - 4), y + j, 2, 1, c);

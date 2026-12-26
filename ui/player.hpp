@@ -11,6 +11,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -28,6 +29,16 @@ struct Light {
     int run, line, from, to;
     double start, end;                         // on the same clock as now()
     std::vector<double> keys;                  // its notes, 60 is middle c
+};
+
+// A whole other set of parts, with their synths and where the knobs are.
+struct Arrival {
+    struct Part { Pattern pattern; int run = 0; bool muted = false; };
+    std::map<std::string, Part> parts;
+    std::vector<std::shared_ptr<const Patch>> synths;
+    std::map<int, double> knobs;
+    double tempo = 0;                          // 0: as it is
+    bool fromStart = false;                    // from its first bar, or on with the count
 };
 
 class Player {
@@ -68,6 +79,52 @@ public:
         wake.notify_all();
     }
 
+    // Replaces all parts at once: at the start of a bar when something plays, and
+    // right now otherwise. Then they wait for start(). See due().
+    void arrive(Arrival a) {
+        std::lock_guard<std::mutex> hold(lock);
+        const bool live = playing() && halted == PLAYING;
+        coming.reset();
+        toBuild.clear();
+        std::map<std::string, std::shared_ptr<const Patch>> next;
+        for (auto& p : a.synths) {
+            Patch copy = *p;
+            auto now = patches.find(p->name);
+            copy.spare = now != patches.end() && now->second->spare;
+            const std::string same = described(copy);
+            auto it = built.find(copy.engineName());
+            if (live && it != built.end() && it->second != same) copy.spare = !copy.spare;     // the old one still plays
+            auto shared = std::make_shared<const Patch>(copy);
+            next[p->name] = shared;
+            it = built.find(shared->engineName());
+            if (it == built.end() || it->second != described(copy)) toBuild.push_back(shared);
+        }
+        coming = std::make_unique<Coming>(Coming{std::move(a), std::move(next), 0});
+        if (live) {
+            const double ready = now() + AHEAD + 0.1 + BUILD * double(toBuild.size());
+            coming->at = Frac(asked.floor());
+            while (coming->at < asked || timeOf(coming->at) < ready) coming->at = coming->at + 1;
+        } else {
+            if (halted == PAUSED) { forget(); order("/slop2/stop", 0); }
+            halted = STOPPED;
+            settleIn();
+        }
+        wake.notify_all();
+    }
+    // False when it is too late, or nothing was to come.
+    bool cancel() {
+        std::lock_guard<std::mutex> hold(lock);
+        const bool any = bool(coming);
+        coming.reset();
+        toBuild.clear();
+        return any;
+    }
+    // When the last arrive() is heard, on the same clock as now().
+    double due() const {
+        std::lock_guard<std::mutex> hold(lock);
+        return !coming ? arrivedAt : halted == PLAYING ? timeOf(coming->at) : 1e18;
+    }
+
     // Another pattern for a part, also while it waits in a pause or a stop.
     void change(const std::string& name, const Pattern& pattern, int run) {
         std::lock_guard<std::mutex> hold(lock);
@@ -106,7 +163,7 @@ public:
         std::lock_guard<std::mutex> hold(lock);
         if (!playing() || halted != PLAYING) return;
         const double t = now();
-        frozenAt = barAt(t + FREEZE);
+        frozenAt = std::max(barAt(t + FREEZE), originBar);
         asked = std::min(asked, std::max(barAt(t + 0.004), originBar));
         halted = PAUSED;
         forget();
@@ -116,8 +173,9 @@ public:
     // Silence at once, and back to the first bar.
     void stop() {
         std::lock_guard<std::mutex> hold(lock);
-        for (auto it = parts.begin(); it != parts.end();) it = it->second.last != INT64_MAX ? parts.erase(it) : std::next(it);
         halted = STOPPED;
+        if (coming) settleIn();                // it is what start() plays then
+        for (auto it = parts.begin(); it != parts.end();) it = it->second.last != INT64_MAX ? parts.erase(it) : std::next(it);
         originBar = asked = 0;
         holds.clear();
         forget();
@@ -158,21 +216,14 @@ public:
 
     // Makes a synth known. The sound engine only builds it when it is new to it.
     void synth(std::shared_ptr<const Patch> patch) {
-        std::string types = ",", values;
-        std::vector<Atom> description = patch->description();
-        for (const Atom& a : description) {
-            if (a.word.empty()) { types += "f"; word(values, bits(a.number)); }
-            else { types += "s"; text(values, a.word); }
-        }
-        std::string message;
-        text(message, "/slop2/synth");
-        text(message, types);
-        message += values;
         std::lock_guard<std::mutex> hold(lock);
-        std::string& known = built[patch->name];
-        if (known != message) builtAt = now();
-        if (known != message) sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
-        known = message;
+        auto now = patches.find(patch->name);
+        if (now != patches.end() && now->second->spare != patch->spare) {
+            Patch copy = *patch;
+            copy.spare = now->second->spare;
+            patch = std::make_shared<const Patch>(copy);
+        }
+        build(*patch);
         patches[patch->name] = std::move(patch);
     }
 
@@ -246,6 +297,13 @@ private:
 
     struct Hold { Change change; std::string part; };
 
+    // What arrive() brought, until the bar where it starts.
+    struct Coming { Arrival all; std::map<std::string, std::shared_ptr<const Patch>> patches; Frac at; };
+    static constexpr double BUILD = 0.06;      // one synth after another, so that notes get through between them
+    std::unique_ptr<Coming> coming;
+    std::vector<std::shared_ptr<const Patch>> toBuild;
+    double arrivedAt = 0, nextBuild = 0;
+
     mutable std::mutex lock, busLock;
     std::condition_variable wake;
     std::map<std::string, Part> parts;
@@ -265,6 +323,64 @@ private:
     int out = -1, news[2] = {-1, -1};
     sockaddr_in to{}, engine{};
     std::thread thread;
+
+    // What the sound engine needs to build a synth.
+    static std::string described(const Patch& patch) {
+        std::string types = ",", values, message;
+        for (const Atom& a : patch.description()) {
+            if (a.word.empty()) { types += "f"; word(values, bits(a.number)); }
+            else { types += "s"; text(values, a.word); }
+        }
+        text(message, "/slop2/synth");
+        text(message, types);
+        return message + values;
+    }
+    void build(const Patch& patch) {
+        const std::string message = described(patch);
+        std::string& is = built[patch.engineName()];
+        if (is == message) return;
+        is = message;
+        builtAt = now();
+        sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    }
+    void buildNext() {
+        build(*toBuild.front());
+        toBuild.erase(toBuild.begin());
+        nextBuild = now() + BUILD;
+    }
+
+    // The parts that came take over, from the bar up to which notes were sent.
+    void settleIn() {
+        while (!toBuild.empty()) buildNext();
+        origin = timeOf(asked);
+        originBar = asked = coming->all.fromStart ? Frac(0) : asked;
+        arrivedAt = halted == PLAYING ? origin : now();
+        std::map<std::string, Part> next;
+        std::set<int> taken;
+        for (auto& p : coming->all.parts) {
+            Part& mine = next[p.first];
+            mine.pattern = p.second.pattern;
+            mine.run = p.second.run;
+            mine.muted = p.second.muted;
+            auto was = parts.find(p.first);
+            if (was != parts.end() && taken.insert(was->second.orbit).second) mine.orbit = was->second.orbit;
+        }
+        // The others get a channel where nothing fades out, as long as there is one.
+        std::set<int> fading;
+        for (auto& p : parts) fading.insert(p.second.orbit);
+        for (auto& p : next) {
+            for (int pass = 0; pass < 2; pass++)
+                for (int o = 0; o < ORBITS && p.second.orbit < 0; o++)
+                    if (!taken.count(o) && (pass || !fading.count(o))) taken.insert(p.second.orbit = o);
+            if (p.second.orbit < 0) p.second.orbit = int(taken.size()) % int(ORBITS);
+        }
+        parts = std::move(next);
+        for (auto& p : coming->patches) patches[p.first] = p.second;
+        for (auto& k : coming->all.knobs) knobs.put(k.first, k.second);
+        if (coming->all.tempo > 0) speed = coming->all.tempo / 240;
+        holds.clear();
+        coming.reset();
+    }
 
     double timeOf(Frac bar) const { return origin + (bar - originBar).value() / speed; }
 
@@ -305,9 +421,12 @@ private:
         while (!quit) {
             if (!playing() || halted != PLAYING) { wake.wait(hold); continue; }
             double t = now();
+            if (!toBuild.empty() && t >= nextBuild) buildNext();
+            if (coming && asked >= coming->at) { settleIn(); if (!playing()) continue; }
             // After a long pause, such as a stopped process, go on from here.
             if (timeOf(asked) < t - 0.5) { origin = t; originBar = asked; }
             Frac until = barAt(t + AHEAD);
+            if (coming) until = std::min(until, coming->at);
             if (asked < until) {
                 Span span{asked, until};
                 asked = until;
@@ -359,6 +478,7 @@ private:
                 if (fresh.size() < 4000) fresh.insert(fresh.end(), lit.begin(), lit.end());
                 if (!lit.empty() || !bad.empty()) { ssize_t ignored = write(news[1], "x", 1); (void)ignored; }
             }
+            if (coming && asked >= coming->at) continue;       // the rest of this time is for the new ones
             wake.wait_for(hold, std::chrono::duration<double>(STEP));
         }
     }

@@ -20,7 +20,7 @@ inline double App::nextQuestion() const {
 // on its own page.
 inline void App::choose() {
     std::array<float, 13> much{};
-    if (page == CODE_PAGE) much[12] = 1;
+    if (page != SOUND_PAGE) much[12] = 1;
     else {
         much[size_t(Player::ORBITS) - 1] = 1;                     // where single notes are tried
         for (auto& p : playing) {

@@ -307,7 +307,7 @@ inline void App::openSound() {
 }
 
 inline void App::closeSound() {
-    if (page == CODE_PAGE) return;
+    if (page != SOUND_PAGE) return;
     if (dirtyKnob) runKnob();
     page = CODE_PAGE;
     dragFrom.clear();

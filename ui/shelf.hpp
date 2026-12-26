@@ -1,0 +1,164 @@
+// The pieces on the card, and the takes of each. Everything is a text file:
+//
+//   nightshift.slop            a piece, saved while you type
+//   takes/nightshift/3.slop    how it was at one moment, never changed afterwards
+//   .open                      the name of the piece that is open
+//
+// The first line of a take says which parts played: "# playing kick hats, muted bass".
+
+#pragma once
+
+#include <algorithm>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Either all of the new text is in the file afterwards, or still all of the old one.
+inline bool writeWhole(const std::string& path, const std::string& text) {
+    const std::string temporary = path + ".new";
+    {
+        std::ofstream out(temporary);
+        out << text;
+        out.flush();
+        if (!out) return false;
+    }
+    const int fd = open(temporary.c_str(), O_RDONLY);
+    if (fd >= 0) { fsync(fd); close(fd); }
+    return rename(temporary.c_str(), path.c_str()) == 0;
+}
+
+using Playing = std::map<std::string, bool>;   // part -> muted
+
+class Shelf {
+public:
+    struct Take { int number = 0; time_t at = 0; std::string code; Playing playing; };
+    struct Piece { std::string name; time_t at = 0; std::string code; std::vector<Take> takes; };    // the newest take is the last
+
+    std::string folder = ".";
+
+    std::string path(const std::string& name) const { return folder + "/" + name + ".slop"; }
+    std::string takesOf(const std::string& name) const { return folder + "/takes/" + name; }
+    std::string path(const std::string& name, int take) const { return takesOf(name) + "/" + std::to_string(take) + ".slop"; }
+
+    // Letters, digits, spaces, - and _. Anything else in the folder is not a piece.
+    static bool letter(char c) { return isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_'; }
+    static bool named(const std::string& s) {
+        return !s.empty() && s.size() <= LONGEST && s.front() != ' ' && s.back() != ' ' && std::all_of(s.begin(), s.end(), letter);
+    }
+    static constexpr size_t LONGEST = 20;
+
+    static bool there(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
+    static std::string read(const std::string& path) {
+        std::ifstream in(path);
+        std::stringstream all;
+        all << in.rdbuf();
+        return all.str();
+    }
+
+    // The newest first.
+    std::vector<Piece> pieces() const {
+        std::vector<Piece> all;
+        for (const std::string& name : names(folder)) if (named(name)) all.push_back({name, changed(path(name)), read(path(name)), takes(name)});
+        std::sort(all.begin(), all.end(), [](const Piece& a, const Piece& b) { return a.at != b.at ? a.at > b.at : a.name < b.name; });
+        return all;
+    }
+    std::vector<Take> takes(const std::string& name) const {
+        std::vector<Take> all;
+        for (const std::string& n : names(takesOf(name))) {
+            if (n.empty() || n.size() > 6 || !std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
+            Take t{atoi(n.c_str()), changed(path(name, atoi(n.c_str()))), "", {}};
+            t.code = open(read(path(name, t.number)), t.playing);
+            all.push_back(t);
+        }
+        std::sort(all.begin(), all.end(), [](const Take& a, const Take& b) { return a.number < b.number; });
+        return all;
+    }
+
+    // Keeps it as a new take, unless there is one just like it. Its number, or 0 when it can't be written.
+    int keep(const std::string& name, const std::string& code, const Playing& playing) const {
+        const std::string all = closed(code, playing);
+        const std::vector<Take> before = takes(name);
+        for (auto t = before.rbegin(); t != before.rend(); ++t) if (read(path(name, t->number)) == all) return t->number;
+        mkdir((folder + "/takes").c_str(), 0755);
+        mkdir(takesOf(name).c_str(), 0755);
+        const int number = before.empty() ? 1 : before.back().number + 1;
+        return writeWhole(path(name, number), all) ? number : 0;
+    }
+
+    static std::string closed(const std::string& code, const Playing& playing) {
+        std::string on, off;
+        for (auto& p : playing) (p.second ? off : on) += " " + p.first;
+        return "# playing" + (on.empty() ? " nothing" : on) + (off.empty() ? "" : ", muted" + off) + "\n" + code;
+    }
+    // The code of a take, and which parts played.
+    static std::string open(const std::string& all, Playing& playing) {
+        playing.clear();
+        if (all.compare(0, 10, "# playing ") != 0) return all;
+        const size_t end = std::min(all.find('\n'), all.size());
+        std::istringstream in(all.substr(10, end - 10));
+        bool muted = false;
+        for (std::string word; in >> word;) {
+            const bool last = word.back() == ',';
+            if (last) word.pop_back();
+            if (word != "nothing") playing[word] = muted;
+            if (last) { in >> word; muted = true; }
+        }
+        return all.substr(std::min(end + 1, all.size()));
+    }
+
+    bool rename(const std::string& from, const std::string& to) const {
+        if (!named(to) || there(path(to)) || there(takesOf(to)) || ::rename(path(from).c_str(), path(to).c_str()) != 0) return false;
+        ::rename(takesOf(from).c_str(), takesOf(to).c_str());
+        return true;
+    }
+
+    // The piece that was open last, or an empty name.
+    std::string opened() const {
+        std::string name;
+        std::ifstream in(folder + "/.open");
+        std::getline(in, name);
+        return named(name) && there(path(name)) ? name : "";
+    }
+    void opened(const std::string& name) const { writeWhole(folder + "/.open", name + "\n"); }
+
+    // A name that no piece has yet, such as "slow orbit".
+    std::string freshName() const {
+        static const char* const FIRST[] = {"slow", "cold", "deep", "far", "low", "dark", "lost", "red", "last", "dead", "long", "silent", "outer", "dusty", "empty", "blue"};
+        static const char* const SECOND[] = {"orbit", "cargo", "signal", "deck", "drift", "engine", "moon", "shuttle", "static", "hull", "comet", "airlock", "beacon", "reactor", "relay", "dock"};
+        static std::mt19937 chance{std::random_device{}()};
+        std::string name;
+        for (int i = 0; i < 1000; i++) {
+            name = std::string(FIRST[chance() % 16]) + " " + SECOND[chance() % 16];
+            if (i > 500) name += " " + std::to_string(i);
+            if (!there(path(name)) && !there(takesOf(name))) break;
+        }
+        return name;
+    }
+
+private:
+    static time_t changed(const std::string& path) {
+        struct stat s{};
+        return stat(path.c_str(), &s) == 0 ? s.st_mtime : 0;
+    }
+    // Of all files that end in .slop, without that.
+    static std::vector<std::string> names(const std::string& folder) {
+        std::vector<std::string> all;
+        DIR* d = opendir(folder.c_str());
+        while (const dirent* e = d ? readdir(d) : nullptr) {
+            const std::string s = e->d_name;
+            if (s.size() > 5 && s.compare(s.size() - 5, 5, ".slop") == 0) all.push_back(s.substr(0, s.size() - 5));
+        }
+        if (d) closedir(d);
+        return all;
+    }
+};

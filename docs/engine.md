@@ -10,7 +10,7 @@ place. `ui/player.hpp` and `ui/meters.hpp` send them; `bench/synths.scd`,
 | Address | Values | |
 | --- | --- | --- |
 | `/dirt/play` | Names and values in pairs | One note. In a bundle with the exact moment to play it, about 120 ms ahead |
-| `/slop2/synth` | Name, then its modules and wires | Builds a sound. Sent only when those change |
+| `/slop2/synth` | Name, then its modules and wires | Builds a sound. Sent only when those change. Its name is `z_NAME`, or `y_NAME` for the version of a piece that comes in while the other one still plays |
 | `/slop2/pause` | None, in a bundle with the moment | Forget the notes to come and freeze those that sound, echoes included |
 | `/slop2/go` | None, in a bundle with the moment | Go on from there |
 | `/slop2/stop` | None | Silence at once |

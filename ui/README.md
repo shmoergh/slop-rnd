@@ -18,6 +18,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `keyboard.hpp` `midi.hpp` | What keys and controllers send, and the keyboard layouts |
 | `screen.hpp` `text.hpp` | The grid of characters |
 | `sample.hpp` `scanner.hpp` | Reads samples and draws them |
+| `shelf.hpp` | The pieces and takes on the card |
 | `app.hpp` | The editor as a whole; its functions are in the next ones |
 | `play.hpp` | Running code, saving, back to safety |
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
@@ -26,7 +27,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
-| `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
+| `sound_page.hpp` `scan_page.hpp` `files_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 
@@ -53,7 +54,8 @@ when you tap it.
 | Select | Shift with the arrows, Ctrl+A | the same |
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
 | Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
-| Sound page, scanner, and back | Ctrl+O, Ctrl+N | the same |
+| Sound page, scanner, files, and back | Ctrl+O, Ctrl+N, Ctrl+F | the same |
+| Keep a take, on any page | Ctrl+S | the same |
 
 The bar at the bottom shows these keys without the Ctrl: `space` is Ctrl+Space.
 The light in the top bar flashes on every beat, stays on in a pause and is off
@@ -124,13 +126,49 @@ moment it sounds.
 Playing the house beat in `examples/` takes 0.34% of one core and leaves at least
 90 ms to spare for every note (2026-12-24, `ui --play examples/house.slop 6`).
 
-The code is saved by itself to `~/patterns/session.slop` on the Pi.
+The code is saved by itself, about a second after a change, to the piece that is
+open in `~/patterns` on the Pi. The first one is called `session`.
 
 From the Mac: `./deploy.sh USER@HOST` in the repo root copies and builds
 everything. Type on the Pi's screen from there with
 `ssh -t USER@HOST 'tmux attach -t ui'` (leave with Ctrl+B, then D).
 
 `screenshot.py` saves the screen as a PNG and `fake-touch.py` simulates a finger.
+
+## The files
+
+The `files` tab lists the pieces, the open one first. A piece is one page of code. A
+take is a piece as it was at one moment: the code, where the knobs were, and which
+parts played or were muted.
+
+| Touch | What it does |
+|---|---|
+| Tap a piece or a take | Choose it; the parts it plays are at the bottom |
+| `load` (Enter, or Ctrl+E) | Bring it in at the next bar |
+| `keep` (Ctrl+S) | Keep the open piece as a new take |
+| `undo` (Ctrl+Z) | Not after all; or once it is there, back to what was open before |
+| `+ new` | A new piece with a kick, in the same tempo, at the next bar |
+| Tap the name of the chosen piece | Type another one, then `done`. Another tap makes one up |
+
+The arrow keys choose too, and Escape goes back to the code.
+
+Before anything is loaded, what is there is kept as a take, unless there is one just
+like it. If that can't be written, nothing is loaded. A take continues the count of
+bars, another piece starts from its first bar. When the music is stopped or paused,
+it is there at once and waits for `play`. A part with a mistake stays silent, the
+others play.
+
+Everything is a text file, so it can be copied or edited anywhere:
+
+```
+patterns/night shift.slop            a piece
+patterns/takes/night shift/3.slop    its third take
+patterns/.open                       which piece is open
+```
+
+Names have up to 20 letters, digits, spaces, `-` and `_`. Files with other names,
+such as `session.before-menus.slop`, are left alone and not listed. Pieces and takes
+can't be deleted on the screen yet.
 
 ## The scanner
 

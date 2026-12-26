@@ -328,7 +328,10 @@ public:
     // ---- the sound engine
 
     // Sent as "s", so that it can't clash with a folder of samples.
-    static std::string engineName(const std::string& name) { return "z_" + name; }
+    // What the sound engine calls it. The other name is for a version that is
+    // built while this one still plays.
+    bool spare = false;
+    std::string engineName() const { return (spare ? "y_" : "z_") + name; }
     // Not one letter before the "_": SuperCollider would leave that out.
     static std::string argument(const Module& m, size_t dial, const std::string& mover = "") {
         return "zz_" + m.id + "_" + m.kind->dials[dial].word + (mover.empty() ? "" : "_" + mover);
@@ -337,7 +340,7 @@ public:
     // What to build, as a flat list for sclang, see bench/synths.scd. It is the
     // same for as long as only knobs are turned.
     std::vector<Atom> description() const {
-        std::vector<Atom> out{Atom(engineName(name))};
+        std::vector<Atom> out{Atom(engineName())};
         auto say = [&](const std::string& s) { Atom a; a.word = s; out.push_back(a); };
         for (auto role : {Kind::MOVER, Kind::SOURCE, Kind::EFFECT, Kind::OUT})
             for (const Module& m : modules) {
@@ -414,7 +417,7 @@ public:
         for (const std::string& u : used) c.erase(u);          // done here, not once more by SuperDirt
         c["held"] = Atom(length);
         c["sustain"] = Atom(std::max(length, attack + decay) + release + .03);
-        c["s"] = Atom(engineName(name));
+        c["s"] = Atom(engineName());
         c["s"].numeric = false;
     }
 

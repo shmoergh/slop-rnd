@@ -197,5 +197,5 @@ inline void App::drawSoundLine(int from, int to) {
         plate(fill, small, px, py + 5, time, PALETTE[BRIGHT]);
         return;
     }
-    if (page != CODE_PAGE || !trace(fill, x, y, w, 13, 2, PALETTE[AMBER])) fill(x, y - 1, w, 2, PALETTE[DIM]);
+    if (page == SOUND_PAGE || !trace(fill, x, y, w, 13, 2, PALETTE[AMBER])) fill(x, y - 1, w, 2, PALETTE[DIM]);
 }

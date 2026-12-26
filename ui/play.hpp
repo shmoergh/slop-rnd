@@ -19,18 +19,15 @@ inline void App::load() {
     takePlaces();
 }
 
+inline string App::codeText() const {
+    string all;
+    for (const Text& l : lines) all += encode(l) + "\n";
+    return all;
+}
+
 inline void App::save() {
-    if (!changed) return;
-    string temporary = file + ".new";
-    {
-        std::ofstream out(temporary);
-        for (const Text& l : lines) out << encode(l) << '\n';
-        out.flush();
-        if (!out) return;
-    }
-    int fd = open(temporary.c_str(), O_RDONLY);
-    if (fd >= 0) { fsync(fd); close(fd); }
-    if (rename(temporary.c_str(), file.c_str()) == 0) changed = 0;
+    if (changed && writeWhole(file, codeText())) changed = 0;
+    if (noteOpen && !changed) { shelf.opened(piece); noteOpen = false; }
 }
 
 // ---- blocks
@@ -369,6 +366,7 @@ inline double App::nextLight() const {
         next = std::min(next, now() + (since < BEAT ? BEAT : length) - since);
     }
     if (page == SOUND_PAGE) for (const Hit& h : hits) if (h.start > drawn) next = std::min(next, h.start);
+    if (loading) next = std::min(next, player.due());
     return next;
 }
 
@@ -401,7 +399,7 @@ inline bool App::locate(const Light& l, int& at, int& shift) const {
 // ---- once a second
 
 inline void App::everySecond() {
-    if (changed && now() - changed > 1) save();
+    if (noteOpen || (changed && now() - changed > 1)) save();
     settle();
     openDevices();
     if (started) player.turned();             // in case the sound engine has started again

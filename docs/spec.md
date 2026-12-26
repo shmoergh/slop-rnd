@@ -214,8 +214,8 @@ written, so a word can't freeze the instrument.
 
 ## 6. The screen
 
-- **Tabs:** `code`, `sound` (modules and wires), `scan` (samples). They show the
-  same piece. *Exists.*
+- **Tabs:** `code`, `sound` (modules and wires), `scan` (samples), which show
+  the same piece, and `files` (all pieces). *Exists.*
 - **Look:** one colour on black, one fixed-width font, thin lines.
 - **Colour:** one base colour and one signal colour. Amber with orange is the
   standard. The signal colour is only for warnings and for things that move other
@@ -248,7 +248,10 @@ They are plain files, so others can write them.
 
 ## 8. Pieces
 
-- A piece is saved all the time. *Exists.* Several pieces, with names **[1.0]**.
+- A piece is saved all the time. *Exists.*
+- Several pieces, with names, and takes of each: how it was at one moment, with the
+  knobs and what was muted. Loading happens at the next bar and never loses what was
+  there. *Exists.* Deleting them on the screen **[1.0]**.
 - **Sharing [1.0]:** one file with the code, the sounds, and the samples it uses.
   It opens on any other deck, by USB stick or download.
 - Recording audio was not chosen. **[later]**

@@ -28,12 +28,12 @@ inline void App::drawHeader() {
     auto x = [&](int column) { return screen.ox + column * screen.cw; };
     header.fill(0, 0, header.width, header.height, BACK);
 
-    const Text tabs[] = {U"code", U"sound", U"scan"};
-    const int here = page == CODE_PAGE ? 0 : scanning ? 2 : 1, from = x(TABS[here]), size = int(tabs[here].size()) * screen.cw;
+    const Text tabs[] = {U"code", U"sound", U"scan", U"files"};
+    const int here = page == CODE_PAGE ? 0 : page == FILES_PAGE ? 3 : scanning ? 2 : 1, from = x(TABS[here]), size = int(tabs[here].size()) * screen.cw;
     shine(header, from - 2, BAR, size + 4, 4, 0.5, BAR);
     header.fill(from, BAR, size, 3, PALETTE[BRIGHT]);
     header.fill(0, 0, header.width, BAR, PALETTE[DIM]);
-    for (int i = 0; i < 3; i++) screen.text(header, x(TABS[i]), TEXT, tabs[i], BRIGHT, i == here);
+    for (int i = 0; i < 4; i++) screen.text(header, x(TABS[i]), TEXT, tabs[i], BRIGHT, i == here);
 
     // From the right: each word, and whether it is bold
     std::vector<std::pair<Text, bool>> words;
@@ -72,12 +72,12 @@ inline void App::drawHeader() {
 inline void App::drawButtons(const string& part) {
     auto it = playing.find(part);
     bool muted = it != playing.end() && it->second;
-    const bool sound = page == SOUND_PAGE, scan = sound && scanning;
+    const bool sound = page == SOUND_PAGE, scan = sound && scanning, files = page == FILES_PAGE;
     const bool own = hasKeyboard();           // a terminal can't send all of them
     const Player::State state = player.state();
-    const Text names[] = {sound ? U"try" : U"run", scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",
+    const Text names[] = {files ? naming ? U"done" : U"load" : sound ? U"try" : U"run", files ? U"keep" : scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",
                           state == Player::PLAYING && !playing.empty() ? U"pause" : U"play", U"stop", U"undo"};
-    const Text keys[] = {own ? U"enter" : U"E", sound && !scan ? U"D" : own && !sound ? U"M" : U"T", own ? U"space" : U"P", own ? U"." : U"K", U"Z"};
+    const Text keys[] = {own ? U"enter" : U"E", files ? U"S" : sound && !scan ? U"D" : own && !sound ? U"M" : U"T", own ? U"space" : U"P", own ? U"." : U"K", U"Z"};
 
     constexpr int BAR = 84, TEXT = 14, STEP = 11;
     const int above = screen.oy + buttonTop() * screen.ch;
@@ -86,7 +86,7 @@ inline void App::drawButtons(const string& part) {
     footer.fill(0, 0, footer.width, footer.height, BACK);
     footer.fill(0, top, footer.width, BAR, PALETTE[DIM]);
     const bool plays = state == Player::PLAYING && !playing.empty();
-    const Sign signs[] = {sound ? PLAY : RUN, scan && it == playing.end() ? PLAY : sound && !scan ? REMOVE : MUTE, plays ? PAUSE : PLAY, STOP, UNDO};
+    const Sign signs[] = {sound ? PLAY : RUN, files ? KEEP : scan && it == playing.end() ? PLAY : sound && !scan ? REMOVE : MUTE, plays ? PAUSE : PLAY, STOP, UNDO};
     auto fill = [this](int x, int y, int w, int h, uint32_t c) { footer.fill(x, y, w, h, c); };
     auto lit = [&](int i) { return (i == 2 && plays) || (i == pressed && now() < pressedUntil); };
     for (int i = 0; i < 5; i++) {

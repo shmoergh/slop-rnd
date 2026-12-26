@@ -1,6 +1,7 @@
 // The editor: what is on the screen and what it does. The class is here, and
 // its functions are in play.hpp, devices.hpp, menus.hpp, meters.hpp, finder.hpp,
-// code_page.hpp, connect.hpp, panel.hpp, sound_page.hpp, scan_page.hpp and intro.hpp.
+// code_page.hpp, connect.hpp, panel.hpp, sound_page.hpp, scan_page.hpp, files_page.hpp
+// and intro.hpp.
 
 #pragma once
 
@@ -12,6 +13,7 @@
 #include "sockets.hpp"
 #include "player.hpp"
 #include "scanner.hpp"
+#include "shelf.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -98,6 +100,7 @@ static volatile sig_atomic_t quit = 0;
 class App : private Editor {
 public:
     App(string sessionFile, bool playChime) : file(std::move(sessionFile)), chime(playChime) {
+        findPiece();
         load();
         loadSettings();
         openDevices();
@@ -139,6 +142,7 @@ public:
                 everySecond();
             }
             if (dirtyKnob && now() - lastKnobRun > 0.04) runKnob();
+            if (loading && now() >= player.due()) land();
         }
         save();
     }
@@ -191,7 +195,7 @@ private:
     double lastKnobRun = 0;
 
     static constexpr int LEFT = 2, CODE = 4, TOP = 4, BAR = 11;     // BAR: how wide a dial is
-    static constexpr int TABS[] = {4, 11, 19};    // where the pages stand in the top bar
+    static constexpr int TABS[] = {4, 11, 19, 26};    // where the pages stand in the top bar
     static constexpr double BEAT = 0.12;          // how long its light is on
     Canvas header, footer;
     int knobTop() const { return screen.rows - 11; }
@@ -206,6 +210,7 @@ private:
 
     void load();
     void save();
+    string codeText() const;
     // ---- blocks
 
     bool blockAt(int at, Block& b) const;
@@ -378,7 +383,7 @@ private:
     void audioStatus();
     // ---- the sound page: one synth as modules and wires
 
-    enum Page { CODE_PAGE, SOUND_PAGE } page = CODE_PAGE;
+    enum Page { CODE_PAGE, SOUND_PAGE, FILES_PAGE } page = CODE_PAGE;
     bool wantSound = false;                   // open it when the start is over
     Patch patch;                              // the synth on the page, empty without one
     string selected;                          // a module of it
@@ -553,6 +558,54 @@ private:
 
     std::vector<Item> items(int list) const;
     void drawScan();
+    // ---- the files page: the pieces, and the takes of each, see shelf.hpp
+
+    Shelf shelf;
+    string piece;                             // the one that is open
+    bool noteOpen = false;                    // write that down
+    std::vector<Shelf::Piece> pieceList;      // the open one first
+    struct Choice { string piece; int take = 0; } choice;      // take 0: the piece as it is
+    // What is on its way, until the bar where it starts.
+    struct Loading {
+        string piece, label;
+        std::vector<Text> lines;
+        Playing playing;
+        std::map<string, Text> known;
+        std::map<string, std::vector<string>> uses;
+        std::map<Text, Message> messages;
+        std::set<string> synths;
+        double since = 0;
+    };
+    std::unique_ptr<Loading> loading;
+    struct Before { string piece, code; Playing playing; };
+    std::unique_ptr<Before> before;           // what undo brings back
+
+    void findPiece();
+    void listPieces();
+    void keepTake();
+    void bring(const Choice& c);
+    void arriveWith(const string& name, const string& code, const Playing& state, const string& label);
+    void land();
+    void takeBack();
+    void newPiece();
+
+    bool naming = false, allTakes = false;
+    string newName;
+    void finishNaming();
+
+    enum SpotKind { PIECE, TAKE, OLDER, NEW };
+    struct Spot { SpotKind kind; int piece, take, x, y, w, h; };      // on the canvas, before scrolling
+    static constexpr int SHELF_ROWS = 30, TAKES = 6;
+    Canvas shelfView;
+    int shelfScroll = 0;
+    std::vector<Spot> spots() const;
+    void showChoice();
+    bool shelfKey(int code, char32_t sign);
+    void shelfFinger();
+    void shelfTap(int x, int y);
+    static string when(time_t at);
+    static std::vector<string> partsIn(const string& code);
+    void drawShelf();
     // ---- drawing
 
     void arrange();
@@ -585,4 +638,5 @@ private:
 #include "panel.hpp"
 #include "sound_page.hpp"
 #include "scan_page.hpp"
+#include "files_page.hpp"
 #include "intro.hpp"

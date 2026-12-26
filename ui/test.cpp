@@ -7,6 +7,7 @@
 #include "midi.hpp"
 #include "player.hpp"
 #include "sample.hpp"
+#include "shelf.hpp"
 #include "sockets.hpp"
 
 #include <cstdio>
@@ -257,7 +258,7 @@ struct Engine {
             } else {
                 orders.push_back({when, address});
                 const double t = clock();
-                if (address != "/slop2/go") notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const Note& x) { return x.at > t; }), notes.end());
+                if (address == "/slop2/pause" || address == "/slop2/stop") notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const Note& x) { return x.at > t; }), notes.end());
             }
         }
     }
@@ -321,6 +322,132 @@ static void testPause() {
     n.clear();
     engine.listen(0.5);
     between(n.size(), 1, 3, "notes after that");
+}
+
+static Arrival::Part arriving(const std::string& code, int run, bool muted = false) {
+    return {Compiler::compile(split(code)).pattern, run, muted};
+}
+
+// Everything else at the start of a bar.
+static void testArrival() {
+    Engine engine;
+    Player player(engine.port(), engine.port());
+    auto sounds = [&](const std::string& s) {
+        std::vector<Engine::Note> all;
+        for (auto& n : engine.notes) if (n.all.find(std::string("s\0\0\0", 4) + s) != std::string::npos) all.push_back(n);
+        return all;
+    };
+    auto synth = [](const std::string& code) { return std::make_shared<const Patch>(Patch::read(split(code))); };
+    player.tempo(240);
+    player.synth(synth("synth s\n  saw\n  out\n"));
+    player.play("a", Compiler::compile({"a: hh*10"}).pattern, 1);
+    player.play("b", Compiler::compile({"b: s*10"}).pattern, 2);
+    engine.listen(0.3);
+    Arrival next;
+    next.parts["a"] = arriving("a: cp*5", 3);
+    next.parts["b"] = arriving("b: s*5", 4);
+    next.parts["c"] = arriving("c: oh*5", 5, true);
+    next.synths = {synth("synth s\n  pulse\n  out\n")};
+    next.knobs[7] = 0.25;
+    next.tempo = 120;
+    knobs.put(7, 0);
+    const int orbit = player.orbit("a");
+    player.arrive(next);
+    const double due = player.due();
+    same(show(knobs.at(7)), "0", "the knobs wait for the bar");
+    engine.listen(due - Player::now() + 0.9);
+    auto before = sounds("hh"), after = sounds("cp");
+    between(before.size(), 10, 10, "the old part plays up to the bar");
+    same(after.empty() ? "none" : show(after[0].bar), "1", "the new one starts at the bar");
+    const double wall = Engine::clock() - Player::now();
+    same(!after.empty() && std::fabs(after[0].at - wall - due) < 0.001 ? "ok" : "no", "ok", "when it said");
+    same(!after.empty() && !before.empty() && std::fabs(after[0].at - before.back().at - 0.1) < 0.001 ? "ok" : "no", "ok", "without a gap");
+    same(after.size() > 1 && std::fabs(after[1].at - after[0].at - 0.4) < 0.001 ? "ok" : "no", "ok", "in its own tempo");
+    between(sounds("z_s").size(), 9, 10, "the old synth plays up to the bar");
+    same(sounds("y_s").empty() ? "none" : show(sounds("y_s")[0].bar), "1", "the new one has a name of its own");
+    same(sounds("oh").empty() ? "ok" : "no", "ok", "a muted part is silent");
+    same(show(knobs.at(7)), "0.25", "the knobs moved");
+    same(std::to_string(player.orbit("a")), std::to_string(orbit), "a part keeps its channel");
+    player.mute("c", false);
+    engine.listen(0.6);
+    same(sounds("oh").empty() ? "no" : "ok", "ok", "until it is unmuted");
+
+    // Taken back, then stopped while it waits
+    Arrival third;
+    third.parts["d"] = arriving("d: sn*4", 6);
+    third.fromStart = true;
+    player.arrive(third);
+    same(player.cancel() ? "yes" : "no", "yes", "it can be taken back");
+    same(player.cancel() ? "yes" : "no", "no", "but only once");
+    engine.listen(0.1);
+    player.arrive(third);
+    player.stop();
+    engine.listen(0.1);
+    engine.notes.clear();
+    player.start();
+    engine.listen(0.4);
+    same(sounds("sn").empty() ? "none" : show(sounds("sn")[0].bar), "0", "stop brings it at once, play starts it");
+    same(engine.notes.size() == sounds("sn").size() ? "ok" : "no", "ok", "and nothing else");
+
+    // In a pause
+    player.pause();
+    Arrival fourth;
+    fourth.parts["e"] = arriving("e: hh*4", 7);
+    player.arrive(fourth);
+    same(std::to_string(player.state()), std::to_string(Player::STOPPED), "in a pause it is there at once and waits");
+    engine.listen(0.2);
+    engine.notes.clear();
+    player.start();
+    engine.listen(0.3);
+    same(!engine.notes.empty() && engine.notes.size() == sounds("hh").size() ? "ok" : "no", "ok", "play starts it");
+    engine.listen(0.3);
+    Arrival fifth;                                              // from its first bar, while the count is at 1 or more
+    fifth.parts["f"] = arriving("f: <cp oh>", 8);
+    fifth.fromStart = true;
+    fifth.tempo = 240;
+    engine.notes.clear();
+    player.arrive(fifth);
+    engine.listen(player.due() - Player::now() + 1.2);
+    same(sounds("cp").empty() ? "none" : show(sounds("cp")[0].bar), "0", "a piece starts from its first bar");
+    same(sounds("oh").empty() ? "none" : show(sounds("oh")[0].bar), "1", "and goes on");
+}
+
+static void testShelf() {
+    char folder[] = "/tmp/slop2-shelf-XXXXXX";
+    if (!mkdtemp(folder)) return;
+    Shelf s;
+    s.folder = folder;
+    auto names = [&] { std::string all; for (auto& p : s.pieces()) all += p.name + ";"; return all; };
+    writeWhole(s.path("night shift"), "tempo 124\n");
+    writeWhole(s.folder + "/session.before-squares.slop", "a: bd\n");
+    writeWhole(s.folder + "/notes.txt", "x");
+    same(names(), "night shift;", "only pieces are listed");
+    same(std::to_string(s.keep("night shift", "a: bd\nb: hh\n", {{"a", false}, {"b", true}})), "1", "the first take");
+    same(std::to_string(s.keep("night shift", "a: bd\nb: hh\n", {{"a", false}, {"b", true}})), "1", "the same again is no new take");
+    same(std::to_string(s.keep("night shift", "a: bd\nb: hh\n", {{"a", false}, {"b", false}})), "2", "unmuted it is");
+    Playing playing;
+    same(Shelf::read(s.path("night shift", 1)), "# playing a, muted b\na: bd\nb: hh\n", "how a take is written");
+    same(Shelf::open(Shelf::read(s.path("night shift", 1)), playing), "a: bd\nb: hh\n", "its code");
+    same(std::to_string(playing.size()) + (playing["a"] ? "m" : "p") + (playing["b"] ? "m" : "p"), "2pm", "which parts played");
+    same(Shelf::open(Shelf::closed("x: cp\n", {{"x", true}}), playing) + (playing["x"] ? "m" : "p"), "x: cp\nm", "only muted parts");
+    Shelf::open(Shelf::closed("x: cp\n", {}), playing);
+    same(std::to_string(playing.size()), "0", "nothing played");
+    same(Shelf::open("# my song\nx: cp\n", playing), "# my song\nx: cp\n", "a comment stays");
+    same(Shelf::open("", playing) + Shelf::open("# playing a", playing), "", "short files");
+    writeWhole(s.path("b"), "");
+    same(s.rename("night shift", "b") ? "yes" : "no", "no", "a name that is taken");
+    same(s.rename("night shift", "../x") ? "yes" : "no", "no", "a name that is a path");
+    same(s.rename("night shift", "day") ? "yes" : "no", "yes", "another name");
+    same(std::to_string(s.takes("day").size()) + std::to_string(s.takes("night shift").size()), "20", "the takes come along");
+    same(std::to_string(s.takes("day")[1].playing.size()), "2", "parts of a take");
+    s.opened("day");
+    same(s.opened(), "day", "which one is open");
+    s.opened("gone");
+    same(s.opened(), "", "unless it is gone");
+    const std::string fresh = s.freshName();
+    same(Shelf::named(fresh) ? "ok" : fresh, "ok", "a made-up name");
+    for (const char* f : {"takes/day/1.slop", "takes/day/2.slop", "takes/day", "takes", "day.slop", "b.slop", "session.before-squares.slop", "notes.txt", ".open", ""}) remove((s.folder + "/" + f).c_str());
+    same(Shelf::there(s.folder) ? "left" : "gone", "gone", "nothing else was written");
 }
 
 // What pulling a knob onto a line makes of it.
@@ -530,6 +657,8 @@ int main() {
     testKeyboard();
     testPlayer();
     testPause();
+    testArrival();
+    testShelf();
     testKnobs();
     testSockets();
     testKeys();

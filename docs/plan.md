@@ -92,7 +92,7 @@ summer 2027 than in spring.
 
 1. **Others can build it.** Files, guide, a card image to download. *Test: a
    stranger builds a working deck.*
-2. **Pieces to share,** several pieces, projector, other colours.
+2. **Pieces to share,** projector, other colours.
 3. **Real code** in the language, and cards for every word.
 4. **Extensions:** sounds and words first, then sound modules, then screens. Then
    the library and updates.

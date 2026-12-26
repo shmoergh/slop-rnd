@@ -33,6 +33,7 @@ public:
     }
 
     void forget() { history.pop_back(); }     // the change did not happen after all
+    void forgetAll() { history.clear(); future.clear(); lastEdit = 0; }      // it is another text now
     bool undo() { return step(history, future); }
     bool redo() { return step(future, history); }
 

@@ -8,7 +8,7 @@
 
 inline bool App::animating() const {
     if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved) || (scanning && (!lights.empty() || now() - heard.start < 3 || outlining.valid() || drawn - *std::max_element(padAt.begin(), padAt.end()) < AFTERGLOW)))) return true;
-    return intro || panel || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
+    return intro || panel || (loading && page == FILES_PAGE) || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
 }
 
 // Hides the text that the line has not reached yet. The bars see to themselves.
