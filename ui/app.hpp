@@ -1,5 +1,5 @@
 // The editor: what is on the screen and what it does. The class is here, and
-// its functions are in play.hpp, devices.hpp, code_page.hpp, panel.hpp,
+// its functions are in play.hpp, devices.hpp, code_page.hpp, connect.hpp, panel.hpp,
 // sound_page.hpp, scan_page.hpp and intro.hpp.
 
 #pragma once
@@ -8,6 +8,7 @@
 #include "keyboard.hpp"
 #include "midi.hpp"
 #include "screen.hpp"
+#include "sockets.hpp"
 #include "player.hpp"
 #include "scanner.hpp"
 
@@ -44,45 +45,6 @@
 #include <unistd.h>
 
 // ---------------------------------------------------------------- Knobs
-
-struct Knob {
-    const char32_t* label;
-    std::vector<Text> names;   // the first is used for new code
-    double low, high, preset;
-    bool logarithmic;
-
-    double toAmount(double v) const {
-        double a = logarithmic ? std::log(std::max(v, low) / low) / std::log(high / low) : (v - low) / (high - low);
-        return std::clamp(a, 0.0, 1.0);
-    }
-    double toValue(double a) const {
-        return logarithmic ? low * std::pow(high / low, a) : low + a * (high - low);
-    }
-    Text format(double v) const {
-        char s[32];
-        if (high >= 100) snprintf(s, sizeof s, "%d", v < 100 ? int(std::lround(v)) : int(std::lround(v / 10)) * 10);
-        else {
-            snprintf(s, sizeof s, "%.2f", v);
-            string t = s;
-            while (t.back() == '0') t.pop_back();       // .5 and 1, not 0.50 and 1.00
-            if (t.back() == '.') t.pop_back();
-            if (t.size() > 1 && t[0] == '0') t.erase(0, 1);
-            return decode(t);
-        }
-        return decode(s);
-    }
-};
-
-static const std::vector<Knob> KNOBS = {
-    {U"lpf", {U"lpf", U"cutoff"}, 50, 10000, 2000, true},
-    {U"res", {U"res", U"resonance", U"lpq"}, 0, 0.5, 0, false},
-    {U"room", {U"room"}, 0, 1, 0, false},
-    {U"size", {U"size", U"roomsize"}, 0, 1, 0, false},
-    {U"gain", {U"gain", U"volume", U"vol"}, 0, 1.5, 1, false},
-    {U"pan", {U"pan"}, 0, 1, 0.5, false},
-    {U"speed", {U"speed"}, 0.25, 4, 1, true},
-    {U"delay", {U"delay"}, 0, 0.9, 0, false},
-};
 
 // Where a knob's value sits in the code.
 struct Setting {
@@ -228,7 +190,7 @@ private:
     int knobTop() const { return screen.rows - 11; }
     int codeBottom() const { return knobTop() - 2; }
     int buttonTop() const { return screen.rows - 3; }
-    int codeWidth() const { return screen.cols - CODE - 2; }
+    int codeWidth() const { return screen.cols - CODE - 4; }      // up to the squares
 
     struct Visual { int line, from, to; int message; Text text; bool error; };   // line -1: a message row
     std::vector<Visual> layout;
@@ -248,7 +210,7 @@ private:
     Setting find(const Block& b, const Knob& knob) const;
     // ---- running code
 
-    void evaluate(const Text& t);
+    void evaluate(const Text& t, bool quietly = false);           // quietly: without starting the music
     void keepSent(const Text& code, const string& part, int run);
     static void stampFirstPicture();
     static string loadTimesFile() { return string(getenv("HOME")) + "/logs/load-times"; }
@@ -316,6 +278,27 @@ private:
     bool writePlaces(int knob, bool undoable);
     void takePlaces(int from = 0, int to = INT32_MAX);
     void turnKnob(int knob, double place);
+
+    // ---- the squares at the right, each next to a knob
+
+    static constexpr int SQUARES = 4, SQUARE = 48, SQUARE_X = 752;
+    static int squareY(int knob) { return 177 + (knob - 1) * 190; }      // its middle
+    int square = 0, tapped = 0;               // under the finger, and tapped before
+    bool pulling = false;                     // a line from it
+    double tappedAt = 0, scrolledAt = 0;
+    std::array<double, Knobs::COUNT + 1> turnedAt{};
+
+    struct Plug { Block block; Socket socket; Text why; };
+    int squareAt(int x, int y) const;
+    bool connected(int knob) const;
+    bool squareFinger();
+    bool plugAt(int x, int y, Plug& p) const;
+    void follows(const Text& before, const Text& after);
+    void plug(int knob, const Plug& p);
+    void unplug(int knob);
+    bool rowOf(int at, size_t column, int& row, int& left) const;
+    void drawSquares();
+    void pullAlong();
 
     struct Down { std::shared_ptr<const Key> key; double until = 1e18; };
     std::map<int, Down> keysDown;             // by number, 0 for one from a terminal
@@ -532,6 +515,7 @@ private:
 #include "devices.hpp"
 #include "menus.hpp"
 #include "code_page.hpp"
+#include "connect.hpp"
 #include "panel.hpp"
 #include "sound_page.hpp"
 #include "scan_page.hpp"

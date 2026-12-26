@@ -7,6 +7,7 @@
 #include "midi.hpp"
 #include "player.hpp"
 #include "sample.hpp"
+#include "sockets.hpp"
 
 #include <cstdio>
 #include <sstream>
@@ -322,6 +323,37 @@ static void testPause() {
     between(n.size(), 1, 3, "notes after that");
 }
 
+// What pulling a knob onto a line makes of it.
+static void testSockets() {
+    auto plug = [](std::vector<std::string> block, size_t n) {
+        Socket s;
+        int taken = 0;
+        if (!findSocket(block, n, s, &taken)) return taken ? "taken by " + std::to_string(taken) : std::string("no");
+        const size_t before = block.size();
+        block = plugged(block, s, 2);
+        try { Compiler::compile(block); } catch (const Mistake& m) { return "mistake: " + m.text; }
+        return block[n + block.size() - before];
+    };
+    auto inPart = [&](const std::string& l) { return plug({"a: bd*4", l}, 1); };
+    same(inPart("  gain .8"), "  gain knob 2 0 to 1.5 at .8", "a knob on gain");
+    same(inPart("  room .2 # big"), "  room knob 2 at .2 # big", "a knob from 0 to 1, with a comment");
+    same(inPart("  lpf 30"), "  lpf knob 2 30 to 10000 at 30", "a value outside the usual ends");
+    same(inPart("  hurry 2"), "  hurry knob 2 .25 to 4 at 2", "a knob on a change");
+    same(inPart("  gain * .5"), "  gain * knob 2 0 to 2 at .5", "a knob on a factor");
+    same(inPart("  gain [1 .5]*4 # x"), "  gain * knob 2 0 to 2 at 1", "a pattern gets a line below it");
+    same(inPart("  lpf sine 200 to 900"), "  lpf * knob 2 .25 to 4 at 1", "a movement too");
+    same(inPart("  room knob 1"), "taken by 1", "a taken setting");
+    for (const char* l : {"  slice 4 0 2", "  cut 1", "  vowel a", "  reverse", "  notes 0 2", "  gain", ""}) same(inPart(l), "no", std::string("no knob on") + l);
+    same(plug({"a: bd"}, 0), "no", "not on the name");
+    same(plug({"key 5 hold", "  hurry 2"}, 1), "no", "not in a key");
+    const std::vector<std::string> synth = {"synth x", "  saw", "  lpf 700 follow env .4 # low", "    res .2", "    slope soft", "  env", "    decay .3", "  out .8"};
+    const char* const with[] = {"  saw knob 2 at .8", "  lpf knob 2 30 to 16000 at 700 follow env .4 # low", "    res knob 2 at .2", "no", "no", "    decay knob 2 .005 to 4 at .3", "  out knob 2 at .8"};
+    for (size_t i = 1; i < synth.size(); i++) same(plug(synth, i), with[i - 1], "a knob on" + synth[i]);
+    auto pulled = [](const std::string& l, double v) { KnobText k; findKnob(l, k); return unplugged(l, k, v); };
+    same(pulled("  lpf knob 1 200 to 4000 at 900 follow env .4 # a", 900), "  lpf 900 follow env .4 # a", "a knob taken off");
+    same(pulled("  lpf knob 1 200 to 4000 steps 8", 300), "  lpf 300", "with its steps");
+}
+
 static void testKnobs() {
     auto about = [](const std::string& line) {
         KnobText k;
@@ -497,6 +529,7 @@ int main() {
     testPlayer();
     testPause();
     testKnobs();
+    testSockets();
     testKeys();
     // Rhythms
     rhythm("bd", "0-1:bd");

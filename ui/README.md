@@ -21,6 +21,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `play.hpp` | Running code, saving, back to safety |
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
 | `menus.hpp` | The bars at the top and the bottom of every page |
+| `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
 | `code_page.hpp` `panel.hpp` | The code, and the part, knobs and keys under it |
 | `sound_page.hpp` `scan_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
@@ -58,6 +59,8 @@ controllers are kept in `~/.config/slop2/settings`.
 | Tap left of a part | Run it, then mute and unmute it |
 | Drag the code up or down | Scroll |
 | Drag a knob sideways | Change that value in the code, live if it is playing |
+| Pull a line from a dim square at the right to a word | That knob turns it from now on |
+| Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
 | Tap `part`, `knobs` or `keys` | What the panel under the code shows |
 

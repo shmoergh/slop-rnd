@@ -134,6 +134,9 @@ bass
 
 - It works in parts and in the modules of a sound. One knob can move several values.
 - The screen shows what each knob does and where it is.
+- Four real knobs sit at the right of the screen, each next to a square with its
+  number. A free one is connected by pulling a line from its square to any setting
+  in the code. A lit square is in use, and tapping it twice takes the knob off.
 - Turning one is heard on notes that are already sounding. Notes are sent 120 ms
   ahead today, so knobs need a way of their own to the sound engine.
 - Where a knob was left is saved in the piece: `lpf knob 1 200 to 4000 at 900`.

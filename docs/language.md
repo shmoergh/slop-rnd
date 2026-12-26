@@ -137,9 +137,14 @@ bass
   room knob 2
 ```
 
+- Connect the first four by touch: pull a line from a free square at the right of
+  the code to a setting, such as `lpf`. The knob gets usual ends, which you can
+  change in the code. A setting with a pattern keeps it, and gets a line below:
+  `gain * knob 1 0 to 2 at 1`. Tap a square twice to take its knob off. The value
+  stays where it was.
 - Turn them on the screen, under `knobs`, or with any USB MIDI controller. The
   first real knob you turn becomes knob 1, the next one knob 2. To choose, keep a
-  finger on a knob on the screen and turn the real one.
+  finger on a knob or its square on the screen and turn the real one.
 - `200 to 4000` is how far it goes. Without it, from 0 to 1. Ends that are far apart
   go by ratio, as ears do.
 - Where it was left is written behind it: `lpf knob 1 200 to 4000 at 900`. Change

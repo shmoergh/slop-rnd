@@ -84,7 +84,7 @@ inline Setting App::find(const Block& b, const Knob& knob) const {
 
 // Reads a block and plays it. When something is wrong with it, what was
 // playing before goes on.
-inline void App::evaluate(const Text& t) {
+inline void App::evaluate(const Text& t, bool quietly) {
     messages.erase(t);
     if (messages.size() > 200) messages.clear();
     Message m{{}, true};
@@ -107,11 +107,14 @@ inline void App::evaluate(const Text& t) {
         Block own;                        // synths it plays that were never run
         for (const string& s : p.sounds) if (!synths.count(s) && findSynth(s, own)) evaluate(blockText(own));
         keepSent(t, p.part, ++runs);
-        if (player.state() == Player::STOPPED) playing.clear();        // it does the same
-        player.play(p.part, p.pattern, runs);
+        if (quietly) player.change(p.part, p.pattern, runs);
+        else {
+            if (player.state() == Player::STOPPED) playing.clear();    // it does the same
+            player.play(p.part, p.pattern, runs);
+        }
         known[p.part] = t;
         since = player.bar();
-        playing.emplace(p.part, false);
+        if (!quietly) playing.emplace(p.part, false);
         Text missing;
         for (const string& s : p.sounds)
             if (!synths.count(s) && !soundExists(s)) missing += (missing.empty() ? U"" : U", ") + decode(s);

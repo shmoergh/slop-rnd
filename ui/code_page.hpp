@@ -189,6 +189,7 @@ inline void App::fingerFrame() {
         else soundFinger(row, column);
         return;
     }
+    if (squareFinger()) return;
     if (finger.down && finger.fresh) {
         finger.fresh = finger.moved = false;
         finger.ours = true;
@@ -308,7 +309,7 @@ inline void App::press(int button) {
 // 0: the code, 1: the sound, 2: the scanner
 inline void App::turnPage(int to) {
     scanning = to == 2;
-    picking = 0;
+    picking = square = 0;
     if (to && page == CODE_PAGE) wantSound = true;        // see draw()
     else if (to == 2) lookAtModule();
     else if (!to) { wantSound = false; closeSound(); }
@@ -408,6 +409,7 @@ inline void App::draw() {
         if (cursorRow < scroll) scroll = cursorRow;
         follow = false;
     }
+    pullAlong();
     scroll = std::clamp(scroll, 0, std::max(0, int(layout.size()) - height));
 
     screen.clear();
@@ -462,6 +464,7 @@ inline void App::draw() {
     else drawKnobs(inBlock ? &current : nullptr);
     if (now() < hintUntil) screen.text(LEFT, knobTop() - 1, hint, AMBER);
     drawButtons(inBlock ? partOf(blockText(current)) : "");
+    drawSquares();
     sweep();
     screen.flush(false);
 }

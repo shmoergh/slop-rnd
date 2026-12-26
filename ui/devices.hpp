@@ -123,11 +123,12 @@ inline void App::readDevice(size_t i) {
 }
 
 // A new knob of a controller becomes the next of ours. To choose, keep a
-// finger on a knob on the screen and turn the real one.
+// finger on a knob or its square on the screen and turn the real one.
 inline void App::controlTurned(int control, double place) {
     const string name = "midi " + std::to_string(control);
-    if (heldKnob || !settings.count(name)) {
-        int knob = heldKnob;
+    const int held = square ? square : heldKnob;
+    if (held || !settings.count(name)) {
+        int knob = held;
         for (int k = 1; k <= Knobs::COUNT && !knob; k++)
             if (std::none_of(settings.begin(), settings.end(), [&](auto& s) { return s.first.compare(0, 5, "midi ") == 0 && s.second == std::to_string(k); })) knob = k;
         if (!knob) return;

@@ -8,7 +8,7 @@
 
 inline bool App::animating() const {
     if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved) || (scanning && (!lights.empty() || now() - heard.start < 3)))) return true;
-    return intro || panel || now() < knobsSince + KNOBS_IN;
+    return intro || panel || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
 }
 
 // Hides the text that the line has not reached yet. The bars see to themselves.

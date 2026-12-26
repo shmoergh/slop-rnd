@@ -67,6 +67,15 @@ public:
         wake.notify_all();
     }
 
+    // Another pattern for a part, also while it waits in a pause or a stop.
+    void change(const std::string& name, const Pattern& pattern, int run) {
+        std::lock_guard<std::mutex> hold(lock);
+        auto it = parts.find(name);
+        if (it == parts.end()) return;
+        it->second.pattern = pattern;
+        it->second.run = run;
+    }
+
     void mute(const std::string& name, bool on) {
         std::lock_guard<std::mutex> hold(lock);
         auto it = parts.find(name);

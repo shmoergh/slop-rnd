@@ -11,6 +11,16 @@ static const uint32_t BACK = 0x0A0600, FAINT = 0x3C2600, EMBER = 0x5A1E08;
 enum Colour : uint8_t { DIM, AMBER, BRIGHT, ORANGE };
 static const uint32_t PALETTE[] = {0x8C5800, 0xE89600, 0xFFC850, 0xFF5A1F};
 
+// One colour over another, the more the closer to 1.
+static uint32_t blend(uint32_t under, uint32_t over, double amount) {
+    uint32_t c = 0;
+    for (int shift : {16, 8, 0}) {
+        const double a = under >> shift & 255, b = over >> shift & 255;
+        c |= uint32_t(std::lround(a + (b - a) * std::clamp(amount, 0.0, 1.0))) << shift;
+    }
+    return c;
+}
+
 // A picture to draw freely in, for what the text grid cannot show.
 struct Canvas {
     int width = 0, height = 0;

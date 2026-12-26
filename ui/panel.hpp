@@ -68,6 +68,7 @@ inline void App::takePlaces(int from, int to) {
 inline void App::turnKnob(int knob, double place) {
     knobs.put(knob, place);
     player.turned(knob);                       // the sound first, then the picture
+    turnedAt[size_t(knob)] = now();
     writePlaces(knob, true);
     if (page == SOUND_PAGE)
         for (Module& m : patch.modules)
@@ -224,8 +225,9 @@ inline void App::drawTurned() {
     const std::vector<Job> all = jobs();
     const int top = knobTop();
     if (all.empty()) {
-        screen.text(LEFT, top + 2, U"No knob has a job yet. Write one in a part:", AMBER);
-        screen.text(LEFT + 2, top + 4, U"lpf knob 1 200 to 4000", BRIGHT);
+        screen.text(LEFT, top + 2, U"No knob has a job yet. Pull a line from a square", AMBER);
+        screen.text(LEFT, top + 3, U"to a word in the code, or write it:", AMBER);
+        screen.text(LEFT + 2, top + 5, U"lpf knob 1 200 to 4000", BRIGHT);
         return;
     }
     for (int k = 1; k <= Knobs::COUNT; k++) {

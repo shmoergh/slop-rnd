@@ -5,16 +5,6 @@
 
 #include "app.hpp"
 
-// One colour over another, the more the closer to 1.
-static uint32_t blend(uint32_t under, uint32_t over, double amount) {
-    uint32_t c = 0;
-    for (int shift : {16, 8, 0}) {
-        const double a = under >> shift & 255, b = over >> shift & 255;
-        c |= uint32_t(std::lround(a + (b - a) * std::clamp(amount, 0.0, 1.0))) << shift;
-    }
-    return c;
-}
-
 // The light that a box throws around itself.
 static void shine(Canvas& c, int x, int y, int w, int h, double strength, int fromY) {
     constexpr double SOFT = 2 * M_SQRT2;

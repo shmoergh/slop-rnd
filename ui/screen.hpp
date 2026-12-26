@@ -40,8 +40,9 @@ struct Cell {
     uint8_t colour = AMBER;
     bool bold = false, inverse = false;
     uint8_t glow = NONE;
+    uint32_t marks = 0;                       // what else is drawn on it, as one number
     bool operator==(const Cell& o) const {
-        return ch == o.ch && colour == o.colour && bold == o.bold && inverse == o.inverse && glow == o.glow;
+        return ch == o.ch && colour == o.colour && bold == o.bold && inverse == o.inverse && glow == o.glow && marks == o.marks;
     }
 };
 
@@ -105,9 +106,13 @@ public:
         oy = (height - rows * ch) / 2;
         cells.resize(cols * rows);
         shown.resize(cols * rows);
+        marks.resize(cols * rows);
     }
 
-    void clear() { std::fill(cells.begin(), cells.end(), Cell{}); }
+    void clear() {
+        for (size_t i = 0; i < cells.size(); i++) if (!marks[i].empty()) marks[i].clear();
+        std::fill(cells.begin(), cells.end(), Cell{});
+    }
 
     void put(int col, int row, char32_t c, Colour colour, bool isBold = false, bool inverse = false, Glow glow = NONE) {
         if (col < 0 || col >= cols || row < 0 || row >= rows) return;
@@ -119,6 +124,31 @@ public:
     }
 
     Cell& at(int col, int row) { return cells[row * cols + col]; }
+
+    // Drawings on the text, pixel by pixel. They go after it, as put() wipes them.
+    // A line behind the letters, seen only from one height to another.
+    void wire(double x0, double y0, double x1, double y1, int thick, uint32_t colour, int top, int bottom) {
+        const bool flat = std::fabs(x1 - x0) >= std::fabs(y1 - y0);
+        if (flat ? x0 > x1 : y0 > y1) { std::swap(x0, x1); std::swap(y0, y1); }
+        const double from = flat ? x0 : y0, to = flat ? x1 : y1, slope = to > from ? (flat ? y1 - y0 : x1 - x0) / (to - from) : 0;
+        for (int i = int(from); i < int(to); i++) {
+            const double middle = (flat ? y0 : x0) + (i + .5 - from) * slope, low = middle - thick / 2.0, high = middle + thick / 2.0;
+            for (int j = int(std::floor(low)); j < high; j++) {          // soft at its edges
+                const double much = std::min(high, j + 1.0) - std::max(low, double(j));
+                const int y = flat ? j : i;
+                if (much > .02 && y >= top && y < bottom) mark(flat ? i : j, y, blend(BACK, colour, much), false);
+            }
+        }
+    }
+    void box(int x, int y, int w, int h, uint32_t colour) {
+        for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) mark(i, j, colour, true);
+    }
+    void letter(int x, int y, char32_t c, uint32_t colour, bool isBold) {
+        const Font& font = isBold ? bold : regular;
+        auto it = font.glyphs.find(c);
+        if (it == font.glyphs.end()) return;
+        for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) if (it->second[j * font.stride + i / 8] >> (7 - i % 8) & 1) mark(x + i, y + j, colour, true);
+    }
 
     // Text on a canvas, at a pixel position.
     void text(Canvas& canvas, int x, int y, const Text& s, Colour colour, bool isBold = false) const {
@@ -176,13 +206,25 @@ public:
             if (row >= coverFrom && row < coverTo) continue;
             if (oy + row * ch < stripTop || oy + (row + 1) * ch > stripBottom) continue;
             if (!all && cells[i] == shown[i] && row != scanRow && row != shownScanRow) continue;
-            draw(i % cols, row, cells[i]);
+            draw(i % cols, row, cells[i], marks[i]);
             shown[i] = cells[i];
         }
         shownScanRow = scanRow;
     }
 
 private:
+    struct Mark { uint16_t at; bool over; uint32_t colour; };
+
+    void mark(int x, int y, uint32_t colour, bool over) {
+        x -= ox;
+        y -= oy;
+        if (x < 0 || y < 0 || x >= cols * cw || y >= rows * ch) return;
+        const int i = y / ch * cols + x / cw;
+        const Mark m{uint16_t(y % ch * cw + x % cw), over, colour};
+        marks[i].push_back(m);
+        cells[i].marks = ((cells[i].marks ^ m.at ^ colour << 8) * 16777619u) | 1;
+    }
+
     struct Shown { std::vector<uint32_t> pixels; double at = 0; };
 
     // The screen's memory is slow, so only what changed goes there.
@@ -204,17 +246,23 @@ private:
         }
     }
 
-    void draw(int col, int row, const Cell& cell) {
+    void draw(int col, int row, const Cell& cell, const std::vector<Mark>& drawings) {
         const Font& font = cell.bold ? bold : regular;
         auto it = font.glyphs.find(cell.ch);
         if (it == font.glyphs.end()) it = font.glyphs.find(U'?');
         uint32_t ink = PALETTE[cell.colour], paper = GLOW[cell.glow];
         if (cell.inverse) std::swap(ink, paper);
+        picture.resize(size_t(cw) * ch);
         for (int y = 0; y < ch; y++) {
-            uint32_t* out = pixels + size_t(oy + row * ch + y) * pitch + ox + col * cw;
-            if (row * ch + y == scan) { std::fill_n(out, cw, PALETTE[BRIGHT]); continue; }
+            uint32_t* out = &picture[size_t(y) * cw];
             const uint8_t* line = it->second.data() + y * font.stride;
             for (int x = 0; x < cw; x++) out[x] = line[x / 8] >> (7 - x % 8) & 1 ? ink : paper;
+        }
+        if (cell.marks) for (const Mark& m : drawings) if (m.over || (!cell.inverse && !cell.glow && picture[m.at] == paper)) picture[m.at] = m.colour;
+        for (int y = 0; y < ch; y++) {
+            uint32_t* out = pixels + size_t(oy + row * ch + y) * pitch + ox + col * cw;
+            if (row * ch + y == scan) std::fill_n(out, cw, PALETTE[BRIGHT]);
+            else memcpy(out, &picture[size_t(y) * cw], size_t(cw) * 4);
         }
     }
 
@@ -224,4 +272,6 @@ private:
     int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines
     Shown covered, strips[2];                 // the canvases on the screen
     std::vector<Cell> cells, shown;
+    std::vector<std::vector<Mark>> marks;     // of each cell
+    std::vector<uint32_t> picture;            // of one cell
 };
