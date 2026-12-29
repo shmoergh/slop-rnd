@@ -45,6 +45,7 @@ for _ in $(seq 250); do
 done
 # Keep the options in step with superdirt.scd. Without the default outputs it
 # would not be connected to the speakers, and without JACK_NO_START_SERVER it
-# could start a second JACK with the wrong settings.
+# could start a second JACK with the wrong settings. -L locks its memory in place,
+# see 09-steady-memory.sh.
 tmux new-session -d -s scsynth "JACK_NO_START_SERVER=1 SC_JACK_DEFAULT_OUTPUTS=system scsynth -u 57110 -a 1022 -i 0 -o 2 \
-  -b 262144 -n 32768 -m 262144 -w 128 -R 0 -C 1 -l 1 > $HOME/logs/scsynth.log 2>&1"
+  -b 262144 -n 32768 -m 262144 -w 128 -R 0 -C 1 -l 1 -L > $HOME/logs/scsynth.log 2>&1"

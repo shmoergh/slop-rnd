@@ -23,6 +23,7 @@ On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 6. `sudo bash 06-display.sh 1` for the touchscreen (reboots at the end)
 7. `./deploy.sh USER@HOST` on the Mac, then `sudo bash slop2/bench/07-ui.sh` on the Pi, to start the [UI](../ui/README.md) at power-on
 8. `sudo bash slop2/bench/08-fast-start.sh try` on the Pi for a faster power-on, used for one start only; then the same with `keep` to make it permanent, or `undo`
+9. `sudo bash slop2/bench/09-steady-memory.sh` on the Pi, against dropouts after updates and other big jobs, or the same with `undo`
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
 `../ui/ui --play FILE SECONDS`, or `bash start-all.sh` for everything. `bash stop.sh` stops everything.
@@ -91,6 +92,21 @@ the stack from 15.3 s to 8.4 s. RAM after startup fell from 1042 MB to about
 this change, with every sample preloaded (`PRELOAD=1`).
 
 Still to measure: the long run with samples loaded on demand and 128 frames.
+
+## Dropouts after big jobs
+
+Found on 2026-12-29. Linux tidies the memory in the background (`kcompactd`), and the
+sound had to wait whenever a page it uses was moved. Each round below was a full build,
+a fresh start and 20 seconds of music:
+
+| | Pages moved while playing | Dropouts while playing |
+| --- | --- | --- |
+| Before | 2983, 4982 | 2, 3 |
+| With the memory of SuperCollider locked | 8346, 1768 | 5, 1 |
+| Also with `09-steady-memory.sh` | 0, 0, 0, 0 | **0, 0, 0, 0** |
+
+Locking takes about 290 MB more. A single dropout while SuperCollider loads its synths
+remains, before anything can be heard.
 
 ## Fast start (2026-12-23)
 
