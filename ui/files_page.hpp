@@ -170,9 +170,11 @@ inline void App::land() {
         draft = origin = {};
     } else remember('x');
     lines = l->lines;
+    menu.items.clear();
+    grip = {};
     line = std::min(line, int(lines.size()) - 1);
     col = std::min(col, int(lines[size_t(line)].size()));
-    anchor.line = -1;
+    leaveScene();
     follow = true;
     changed = now();
 

@@ -170,11 +170,13 @@ scene drop
   stabs
 ```
 
-- Run a scene, tap its pad under `scenes`, or press its key. It starts at the next
-  bar, and until then a line fills up. Pressing another one in the meantime takes its
+- Tap a scene in the strip above the code, or press its key. It starts at the next
+  bar, and until then it fills up. Pressing another one in the meantime takes its
   place.
 - The first scene gets F2, the next one F3 and so on. A key with
   [another job](#keys) is skipped. `key 9 scene drop` puts one on a key of your choice.
+- The text of a scene is hidden until you hold a finger on it and choose `edit`. The marks
+  behind the parts change it too, see [touch](../ui/README.md).
 - A part is written once. Change the bass and run it, and it is changed in every scene.
 - The other parts go on in silence, so they are at the right place when they return.
 - After it has started you can mute and unmute as always. Starting the scene again

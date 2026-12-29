@@ -16,6 +16,7 @@ inline void App::load() {
                                   U"tune: arpy*8", U"  notes 0 .. 7", U"  scale c minor", U"  lpf sine 400 to 3000 over 4", U"  room .3"})
             read.push_back(t);
     lines = read;
+    leaveScene();
     takePlaces();
 }
 

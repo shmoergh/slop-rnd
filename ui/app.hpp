@@ -1,6 +1,6 @@
 // The editor: what is on the screen and what it does. The class is here, and
 // its functions are in play.hpp, devices.hpp, menus.hpp, meters.hpp, finder.hpp,
-// code_page.hpp, connect.hpp, panel.hpp, sound_page.hpp, scan_page.hpp, files_page.hpp
+// code_page.hpp, strip.hpp, connect.hpp, panel.hpp, sound_page.hpp, scan_page.hpp, files_page.hpp
 // and intro.hpp.
 
 #pragma once
@@ -8,6 +8,7 @@
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "midi.hpp"
+#include "order.hpp"
 #include "details.hpp"
 #include "screen.hpp"
 #include "sockets.hpp"
@@ -113,6 +114,7 @@ public:
         double lastFull = 0, lastPoll = 0;
         while (!quit) {
             drawn = now();
+            hold();
             draw();
             bool full = now() - lastFull > 2;   // repairs anything drawn over us
             screen.flush(full);
@@ -122,6 +124,7 @@ public:
             std::vector<pollfd> fds = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
             for (const Device& d : devices) fds.push_back({d.fd, POLLIN, 0});
             double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
+            if (grip.kind && finger.down && !finger.moved) until = std::min(until, std::max(grip.since + HOLD, now()) + .005);
             for (;;) {                              // news of notes to come needs no drawing yet
                 const double next = std::min(until, nextLight()), wait = std::max(std::min(next, nextQuestion()) - now(), 0.0);
                 int events = poll(fds.data(), nfds_t(fds.size()), int(std::ceil(wait * 1000)));
@@ -199,12 +202,17 @@ private:
     static constexpr int TABS[] = {4, 11, 19, 26};    // where the pages stand in the top bar
     static constexpr double BEAT = 0.12;          // how long its light is on
     Canvas header, footer;
-    int knobTop() const { return screen.rows - 11; }
-    int codeBottom() const { return knobTop() - 2; }
+    // The panel under the code can be put away. What stays of it is the line with its names.
+    bool panelOn() const { auto it = settings.find("panel"); return page != CODE_PAGE || panel || it == settings.end() || it->second != "off"; }
+    int knobTop() const { return panelOn() ? screen.rows - 11 : buttonTop() - 1; }
+    int codeBottom() const { return knobTop() - (panelOn() ? 2 : 1); }
+    void showPanel(bool on);
     int buttonTop() const { return screen.rows - 3; }
     int codeWidth() const { return screen.cols - CODE - 4; }      // up to the squares
 
-    struct Visual { int line, from, to; };      // a row of the screen: a line, or a piece of a long one
+    // A row of the screen: a line, or a piece of a long one. "left" is how much further in it
+    // is shown, and "head" that it is a heading instead of the text of the line.
+    struct Visual { int line, from, to, left = 0; bool head = false; };
     std::vector<Visual> layout;
 
     // ---- file
@@ -256,7 +264,6 @@ private:
     bool locate(const Light& l, int& at, int& shift) const;
     // ---- editing
 
-    using Editor::end;
     void undo(bool again = false);
     void skipAnimation();
     string keyBuffer;
@@ -299,6 +306,60 @@ private:
     void takePlaces(int from = 0, int to = INT32_MAX);
     void turnKnob(int knob, double place);
 
+    // ---- scenes, parts and sounds on the code page, see strip.hpp
+
+    static constexpr int STRIP = 72, MARKS = 12, MARKS_END = 730;      // where the strip and the marks are
+    static constexpr int MENU_W = 116, MENU_H = 52, OWN = 45;
+    static constexpr double HOLD = 0.45;      // so long a finger rests to hold something
+    mutable std::vector<Text> shaped;         // what the shape is of
+    mutable Shape itsShape;
+    Canvas strip;
+    struct Tile { string scene, key; int x, w; bool small; };
+    // What the finger is on, and what it can do with something that it held.
+    struct Grip { enum Kind { NOTHING, TILE, NAME, HEAD } kind = NOTHING; string name; double since = 0; int tile = -1; } grip;
+    struct Menu { Shape::Kind kind = Shape::OTHER; string name; std::vector<string> items; int x = 0, y = 0; } menu;
+    int headAt = -1;                          // open the sound of this line instead of the cursor's
+    string headed, soundPart;                 // the sound that was opened so, and the part it was for
+
+    const Shape& shape() const;
+    bool hidden(int at, int cursor) const;
+    void leaveScene();
+    void move(int down, int right, bool extend = false);
+    void home(bool extend = false) { move(0, 0, extend); col = 0; }
+    void end(bool extend = false) { move(0, 0, extend); col = int(lines[size_t(line)].size()); }
+    void backspace();
+    void forwardDelete();
+    bool here(Block& b) const;
+    const Shape::Unit* unitAt(int at) const;
+    std::vector<Text> codeOf(const Shape::Unit& u) const;
+    Text headingOf(const Shape::Unit& u) const;
+    int putAfter(const Shape::Unit* u, std::vector<Text> code);
+    void putUnder(const string& part, std::vector<Text> code);
+    bool soundTaken(const string& name) const;
+    void copyUnit(const Shape::Unit& unit);
+    void removeUnit(const Shape::Unit& unit);
+    void writeUnit(const Shape::Unit& u, const std::vector<Text>& code);
+    void changeScene(const string& scene, const std::vector<Text>& code, const Text& what);
+    void toggleMark(const string& part, const string& scene);
+    void carryTo(const string& part, const string& to);
+    void newScene();
+    void tidyUp();
+    void ownCopy(const string& part);
+    std::vector<Tile> tiles();
+    int tileAt(int x, int y);
+    void drawStrip();
+    int markStep() const;
+    int marksLeft() const;
+    bool markAt(int x, int y, string& part, string& scene) const;
+    void drawUnits();
+    void take(int x, int y);
+    void hold();
+    void tapMenu(int x, int y);
+    void openAt(int at);
+    void drawGrip();
+    void drawWhose();
+    void tapWhose(int column);
+
     // ---- scenes, see scenes.hpp
 
     string scene;                             // the one that plays
@@ -324,7 +385,7 @@ private:
     std::vector<Pad> pads();
     bool padsShown() const {
         Block b;
-        return view == SCENES_VIEW || (view == PART && blockAt(line, b) && !sceneOf(lines[size_t(b.first)]).empty());
+        return view == SCENES_VIEW || (view == PART && here(b) && !sceneOf(lines[size_t(b.first)]).empty());
     }
     void tapPad(int x, int y);
     void drawPads();
@@ -450,12 +511,8 @@ private:
     bool showSynth(const string& name);
     // ---- sounds that are not made of modules yet
 
-    // Where the sounds of a part are written: line, and from where to where.
-    struct SoundText { int line; size_t from, to; };
-    std::vector<SoundText> soundTexts(const Block& b) const;
-    // The sounds in such a place, each as from, to, name and sample number.
-    struct Word { size_t from, to; string sound, n; };
-    static std::vector<Word> soundWords(const string& l, size_t from, size_t to);
+    using Word = SoundWord;
+    std::vector<SoundText> soundTexts(const Block& b) const { return ::soundTexts(lines, b.first, b.last); }
     std::vector<Draft> draftsOf(const Block& b) const;
     std::vector<Draft> drafts() const;
     bool findPart(const string& part, Block& b) const;
@@ -672,6 +729,7 @@ private:
 #include "meters.hpp"
 #include "finder.hpp"
 #include "code_page.hpp"
+#include "strip.hpp"
 #include "connect.hpp"
 #include "panel.hpp"
 #include "scenes.hpp"

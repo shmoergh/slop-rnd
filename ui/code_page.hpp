@@ -35,11 +35,18 @@ inline size_t App::key(const string& s) {
     if (c == 27) {
         if (s.size() == 1) {                                          // Escape alone
             if (page == FILES_PAGE && shelfKey(KeyPress::ESCAPE, 0)) {}
+            else if (!menu.items.empty()) menu.items.clear();
             else if (picking) picking = 0;
+            else if (page == CODE_PAGE) leaveScene();
             else turnPage(0);
             return 1;
         }
         if (s[1] == '\r') { press(0); return 2; }                     // Alt+Enter
+        if (s[1] == ' ') { press(2); return 2; }                      // and with other keys, the same as Ctrl
+        if (s[1] == '.') { press(3); return 2; }
+        if (s[1] == '>') { backToSafety(); return 2; }
+        if (s[1] == 'm') { key("\x14"); return 2; }
+        if (s[1] >= 'a' && s[1] <= 'z' && s[1] != 'h' && s[1] != 'i' && s[1] != 'j') { key(string(1, char(s[1] - 'a' + 1))); return 2; }
         if (s[1] != '[' && s[1] != 'O') return 2;
         size_t i = 2;
         if (i < s.size() && s[i] == '[') i++;                         // Linux console F1-F5
@@ -74,8 +81,10 @@ inline size_t App::key(const string& s) {
     }
     switch (c) {
         case 5: press(0); return 1;                                   // Ctrl+E
-        case 20: if (page == CODE_PAGE) press(1); return 1;           // Ctrl+T
-        case 4: if (page == SOUND_PAGE) press(1); return 1;           // Ctrl+D
+        case 2: if (page == CODE_PAGE) showPanel(!panelOn()); return 1; // Ctrl+B
+        case 20: if (page == CODE_PAGE || (page == SOUND_PAGE && scanning)) press(1); return 1;           // Ctrl+T
+        case 4: if (page == SOUND_PAGE) press(1); else if (page == CODE_PAGE && unitAt(line)) copyUnit(*unitAt(line)); return 1;   // Ctrl+D
+        case 12: if (page == CODE_PAGE) tidyUp(); return 1;           // Ctrl+L
         case 15: turnPage(page != SOUND_PAGE); return 1;              // Ctrl+O
         case 14: turnPage(page == SOUND_PAGE && scanning ? 0 : 2); return 1;   // Ctrl+N
         case 6: turnPage(page == FILES_PAGE ? 0 : 3); return 1;       // Ctrl+F
@@ -133,8 +142,11 @@ inline void App::keyPressed(const KeyPress& k) {
         else if (k.base == U's') keepTake();
         else if (k.base == U'n') turnPage(!code && scanning ? 0 : 2);
         else if (k.base == U'd' && page == SOUND_PAGE) press(1);
+        else if (k.base == U'm' || k.base == U't') { if (code || (page == SOUND_PAGE && scanning)) press(1); }
         else if (!code) return;
-        else if (k.base == U'm' || k.base == U't') press(1);
+        else if (k.base == U'b') showPanel(!panelOn());
+        else if (k.base == U'd') { if (unitAt(line)) copyUnit(*unitAt(line)); }
+        else if (k.base == U'l') tidyUp();
         else if (k.base == U'a') selectAll();
         else if (k.base == U'c') copy();
         else if (k.base == U'x') cut();
@@ -143,9 +155,10 @@ inline void App::keyPressed(const KeyPress& k) {
     }
     if (page == FILES_PAGE && shelfKey(k.repeat && enter ? 0 : enter ? int(KeyPress::ENTER) : k.code, k.sign)) return;
     if (k.code == KeyPress::ESCAPE) {
-        if (picking) picking = 0;
+        if (!menu.items.empty()) menu.items.clear();
+        else if (picking) picking = 0;
         else if (!code) turnPage(0);
-        else anchor.line = -1;
+        else leaveScene();
         return;
     }
     if (!code) {
@@ -190,7 +203,17 @@ inline void App::fingerFrame() {
     int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
     if (finger.down && finger.fresh) {
         skipAnimation();
-        bool tab = row < BOARD && column < TABS[3] + 7;
+        bool tab = finger.y < (page == FILES_PAGE ? 94 : 64) && column < TABS[3] + 7;
+        if (page == SOUND_PAGE && !scanning && !tab && finger.y >= 64 && row < BOARD) {
+            finger.fresh = finger.ours = false;
+            tapWhose(column);
+            return;
+        }
+        if (page == CODE_PAGE && !menu.items.empty()) {
+            finger.fresh = finger.ours = false;
+            tapMenu(finger.x, finger.y);
+            return;
+        }
         if (tab || (page != CODE_PAGE && row >= buttonTop())) {
             finger.fresh = finger.ours = false;
             if (tab) turnPage(column < TABS[1] - 1 ? 0 : column < TABS[2] - 1 ? 1 : column < TABS[3] - 1 ? 2 : 3);
@@ -212,14 +235,18 @@ inline void App::fingerFrame() {
         finger.y0 = finger.y;
         fingerScroll = scroll;
         dragKnob = -1;
+        take(finger.x, finger.y);
+        if (finger.y < STRIP + 46) return;
         if (row >= buttonTop()) {           // act at once, not on release
             finger.ours = false;
             press(std::clamp((column - LEFT) / 11, 0, 4));
             return;
         }
-        if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= PANEL_TABS - 2) {
+        if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= PANEL_TABS - 6) {
             finger.ours = false;
+            if (column < PANEL_TABS - 1) { showPanel(!panelOn()); return; }
             view = column < PANEL_TABS + 6 ? PART : column < PANEL_TABS + 14 ? KNOBS_VIEW : column < PANEL_TABS + 21 ? KEYS_VIEW : SCENES_VIEW;
+            showPanel(true);
             return;
         }
         if (!panel && row > knobTop() && view == KEYS_VIEW) {
@@ -253,10 +280,12 @@ inline void App::fingerFrame() {
     } else if (finger.down && finger.ours) {
         if (std::abs(finger.x - finger.x0) + std::abs(finger.y - finger.y0) > 14 && !finger.moved) {
             finger.moved = true;
+            if (grip.kind != Grip::NAME || shape().all(Shape::SCENE).empty()) grip = {};
             if (heldKnob) lastEdit = 0;
             if (dragKnob >= 0) { lastEdit = 0; remember('k'); }
         }
-        if (!finger.moved) return;
+        if (!finger.moved || grip.kind == Grip::NAME) return;       // a name is carried
+        if (finger.y0 < STRIP + 46) return;
         if (heldKnob) {
             const std::vector<Job> all = jobs();
             if (std::any_of(all.begin(), all.end(), [&](const Job& j) { return j.knob == heldKnob; }))
@@ -276,8 +305,23 @@ inline void App::fingerFrame() {
         finger.ours = false;
     } else if (!finger.down && finger.ours) {
         finger.ours = false;
+        const Grip g = grip;
+        grip = {};
+        if (g.kind == Grip::NAME && finger.moved) {
+            const int tile = tileAt(finger.x, finger.y);
+            if (tile >= 0 && !tiles()[size_t(tile)].scene.empty()) carryTo(g.name, tiles()[size_t(tile)].scene);
+            else say(U"pull " + decode(g.name) + U" onto a scene to put it in there");
+            return;
+        }
+        if (finger.y0 < STRIP + 46) {
+            if (g.kind != Grip::TILE) return;
+            const Shape::Unit* u = shape().find(Shape::SCENE, g.name);
+            if (g.name.empty()) newScene();
+            else if (u) goScene(u->first);
+            return;
+        }
         Block b;
-        if (!finger.moved && row >= knobTop() && blockAt(line, b) && !synthOf(lines[b.first]).empty()) wantSound = true;
+        if (!finger.moved && row >= knobTop() && here(b) && !synthOf(lines[b.first]).empty()) wantSound = true;
         else if (!finger.moved && dragKnob < 0) tap(row, column);
         dragKnob = -1;
     }
@@ -327,6 +371,8 @@ inline void App::press(int button) {
         }
         return;
     }
+    Block b;
+    if (button < 2 && !here(b)) return;
     if (button == 0) launch(line);
     else if (button == 1) toggle(line);
     else if (button == 2) playPause();
@@ -345,6 +391,8 @@ inline void App::turnPage(int to) {
         screen.uncover();
     }
     if (to == 3) {
+        menu.items.clear();
+        grip = {};
         closeSound();
         scanning = wantSound = allTakes = false;
         square = shelfScroll = 0;
@@ -356,6 +404,8 @@ inline void App::turnPage(int to) {
     }
     scanning = to == 2;
     picking = square = 0;
+    menu.items.clear();
+    grip = {};
     if (to && page == CODE_PAGE) wantSound = true;        // see draw()
     else if (to == 2) lookAtModule();
     else if (!to) { wantSound = false; closeSound(); }
@@ -366,10 +416,13 @@ inline void App::tap(int row, int column) {
     if (row < TOP || row >= codeBottom() || layout.empty()) return;
     for (const Tip& t : tips)
         if (finger.x >= t.x && finger.x < t.x + t.w && finger.y >= t.y - 6 && finger.y < t.y + t.h + 6) { messages.erase(Text(t.block)); return; }
-    const Visual& v = layout[std::clamp(i, 0, int(layout.size()) - 1)];
+    const Visual v = layout[std::clamp(i, 0, int(layout.size()) - 1)];
     if (column < CODE) { toggle(v.line); return; }
+    string part, scene;
+    if (markAt(finger.x, finger.y, part, scene)) { toggleMark(part, scene); return; }
+    if (v.head && i < int(layout.size())) { openAt(v.line); return; }
     line = v.line;
-    col = std::clamp(v.from + column - CODE, 0, int(lines[line].size()));
+    col = std::clamp(v.from + column - CODE - v.left, 0, int(lines[line].size()));
     lastEdit = 0;
     anchor.line = -1;
 }
@@ -403,12 +456,21 @@ inline void App::runKnob() {
 
 inline void App::arrange() {
     layout.clear();
-    int width = codeWidth();
+    line = std::clamp(line, 0, int(lines.size()) - 1);
     for (int i = 0; i < int(lines.size()); i++) {
-        int size = int(lines[i].size());
-        for (int from = 0; from == 0 || from < size; from += width)
-            layout.push_back({i, from, std::min(from + width, size)});
-        if (size && size % width == 0 && line == i && col == size) layout.push_back({i, size, size});
+        if (hidden(i, line)) continue;
+        const Shape::Unit* u = unitAt(i);
+        const int size = int(lines[i].size()), left = u && u->tied && i <= u->last ? 2 : 0;
+        // The first line of a sound is a heading, until there is something to do in its text
+        if (u && u->kind == Shape::SOUND && i == u->first && line != i && !inSelection(i, 0) && (messages.empty() || !messages.count(blockText({u->first, u->last})))) {
+            layout.push_back({i, 0, int(headingOf(*u).size()), left, true});
+            continue;
+        }
+        const int full = codeWidth() - left, first = u && u->kind == Shape::PART && i == u->first && markStep() ? (marksLeft() - screen.ox) / screen.cw - CODE - 1 : full;
+        for (int from = 0, width = first; from == 0 || from < size; from += width, width = full) {
+            layout.push_back({i, from, std::min(from + width, size), left});
+            if (size && from + width == size && line == i && col == size) layout.push_back({i, size, size, left});
+        }
     }
 }
 
@@ -458,6 +520,7 @@ inline void App::draw() {
 
     screen.clear();
     drawHeader();
+    drawStrip();
 
     std::map<std::pair<int, int>, Glow> glow;       // line and column
     for (const Light& l : lights) {
@@ -469,7 +532,7 @@ inline void App::draw() {
 
     const Player::State state = player.state();
     Block current{-1, -1};
-    bool inBlock = blockAt(line, current);
+    bool inBlock = here(current);
     for (int r = 0; r < height && r + scroll < int(layout.size()); r++) {
         const Visual& v = layout[r + scroll];
         int row = TOP + r;
@@ -486,27 +549,37 @@ inline void App::draw() {
             colour = on || synths.count(synth) || nameOf(lines[b.first]).compare(0, 4, "key ") == 0 ? AMBER : DIM;
             if (inBlock && b.first == current.first) colour = BRIGHT;
         }
+        const Shape::Unit* u = unitAt(v.line);
+        if (u && u->kind == Shape::SOUND && u->users.empty() && colour != BRIGHT) colour = DIM;
+        if (v.head) {                         // "sound of bass", with the name of the part
+            const Text says = headingOf(*u);
+            const int from = u->users.empty() ? 6 : 9, to = u->users.empty() ? v.to : int(std::min(says.find(U"  "), says.size()));
+            for (int c = 0; c < v.to; c++) screen.put(CODE + v.left + c, row, says[size_t(c)], c >= from && c < to && !u->users.empty() ? BRIGHT : colour == DIM ? DIM : AMBER, c >= from && c < to);
+            continue;
+        }
         int name = !part.empty() && v.line == b.first ? int(part.size()) : 0;
         for (int c = v.from; c < v.to; c++) {
             auto it = glow.find({v.line, c});
             Glow g = it == glow.end() ? NONE : it->second;
             if (inSelection(v.line, c)) g = HIT;
-            screen.put(CODE + c - v.from, row, lines[v.line][c], g ? BRIGHT : colour, c < name, false, g);
+            screen.put(CODE + v.left + c - v.from, row, lines[v.line][c], g || c < name ? BRIGHT : colour, c < name, false, g);
         }
     }
     int at = cursorRow - scroll;
     if (at >= 0 && at < height) {
         char32_t under = col < int(lines[line].size()) ? lines[line][col] : U' ';
-        screen.put(CODE + col - layout[cursorRow].from, TOP + at, under, BRIGHT, false, true);
+        screen.put(CODE + layout[cursorRow].left + col - layout[cursorRow].from, TOP + at, under, BRIGHT, false, true);
     }
 
     if (panel) drawPanel();
     else drawKnobs(inBlock ? &current : nullptr);
     if (now() < hintUntil) screen.text(LEFT, knobTop() - 1, hint, AMBER);
     drawButtons(inBlock ? partOf(blockText(current)) : "");
+    drawUnits();
     drawAround(inBlock ? &current : nullptr);
     drawTips(cursorRow);
     drawSquares();
+    drawGrip();
     sweep();
     screen.flush(false);
 }

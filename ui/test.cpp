@@ -5,6 +5,7 @@
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "midi.hpp"
+#include "order.hpp"
 #include "player.hpp"
 #include "sample.hpp"
 #include "shelf.hpp"
@@ -752,6 +753,61 @@ static void testPatches() {
     same(wrong("synth a\n  saw\n"), "nothing", "a small synth is fine");
 }
 
+static std::vector<Text> texts(const std::string& code) {
+    std::vector<Text> out;
+    for (const std::string& l : split(code)) out.push_back(decode(l));
+    return out;
+}
+static std::string joined(const std::vector<Text>& all) {
+    std::string out;
+    for (const Text& l : all) out += (out.empty() ? "" : "/") + encode(l);
+    return out;
+}
+static std::string tidy(const std::string& code) {
+    std::vector<int> from;
+    const std::vector<Text> was = texts(code), is = tidied(was, from), again = tidied(is, from);
+    if (is != again) return "not the same the second time";
+    tidied(was, from);
+    std::multiset<Text> a, b;                  // nothing may get lost
+    for (const Text& l : was) if (!blank(l)) a.insert(l);
+    for (size_t i = 0; i < is.size(); i++) {
+        if (!blank(is[i])) b.insert(is[i]);
+        if (from[i] >= 0 && was[size_t(from[i])] != is[i]) return "a line is from somewhere else";
+    }
+    return a == b ? joined(is) : "lines are lost";
+}
+static void testOrder() {
+    const std::string piece = "tempo 90\n\nsynth x\n  saw\n\n# low\nsynth low\n  sine\n\nbass\n  sound low\n\nlead: low*4\nkick: bd";
+    same(tidy(piece), "tempo 90//bass/  sound low/# low/synth low/  sine//lead: low*4/kick: bd//synth x/  saw", "sounds go under their parts");
+    same(tidy("a: x y\nb: x\nsynth y\n  saw\nsynth x\n  sine"), "a: x y/synth y/  saw/synth x/  sine//b: x", "two sounds of one part");
+    same(tidy("a: x\nsynth x\n  saw\n\nb: bd"), "a: x/synth x/  saw//b: bd", "a tidy piece stays");
+    same(tidy("synth x\n  saw"), "synth x/  saw", "only a sound");
+    same(tidy(""), "", "nothing at all");
+    const Shape s = shapeOf(texts(piece + "\n\nscene a\n  bass lead"));
+    same(s.find(Shape::SOUND, "low")->users.size() == 2 ? s.find(Shape::SOUND, "low")->users[1] : "", "lead", "who plays a sound");
+    same(s.find(Shape::SOUND, "x")->users.empty() ? "none" : "some", "none", "a sound nobody plays");
+    same(shapeOf(texts("a: x\n\nsynth x\n  saw")).units[1].tied ? "tied" : "loose", "tied", "under its part");
+
+    const std::string drop = "scene drop\n  kick hats   # all\n  stabs\n    lpf 400\n    every 4\n      fast 2\n  bass: gain .5";
+    same(joined(withoutPart(texts(drop), "hats")), "scene drop/  kick   # all/  stabs/    lpf 400/    every 4/      fast 2/  bass: gain .5", "out of a scene");
+    same(joined(withoutPart(texts(drop), "kick")), "scene drop/  hats   # all/  stabs/    lpf 400/    every 4/      fast 2/  bass: gain .5", "the first of a line");
+    same(joined(withoutPart(texts(drop), "stabs")), "scene drop/  kick hats   # all/  bass: gain .5", "with its lines");
+    same(joined(withPart(texts("scene a\n  kick"), "hats")), "scene a/  kick hats", "into a scene");
+    same(joined(withPart(texts("scene a\n    kick\n      lpf 300"), "hats")), "scene a/    kick/      lpf 300/    hats", "not to one that is changed");
+    same(joined(withPart(texts("scene a"), "hats")), "scene a/  hats", "into an empty one");
+    same(joined(withPart(texts("scene a: kick"), "hats")), "scene a: kick/  hats", "into one on a line");
+    same(joined(withoutPart(texts("scene a: kick hats"), "hats")), "scene a: kick", "out of one on a line");
+    same(joined(changesIn(texts(drop), "stabs")), "lpf 400/every 4/  fast 2", "what a scene does");
+    same(joined(changesIn(texts(drop), "bass")), "gain .5", "after a colon");
+    same(joined(changesIn(texts(drop), "kick")), "", "nothing");
+    const std::vector<Text> moved = withPart(texts("scene a\n  stabs kick"), "stabs", changesIn(texts(drop), "stabs"));
+    same(joined(moved), "scene a/  kick/  stabs/    lpf 400/    every 4/      fast 2", "with its lines into another");
+    same(sceneText(encode(moved[0]) + "\n  kick\n  stabs\n    lpf 400\n    every 4\n      fast 2"), "a: kick@2 stabs+@3", "which can be read");
+    std::set<std::string> taken = {"drop", "drop2", "a"};
+    auto is = [&](const std::string& n) { return taken.count(n) > 0; };
+    same(copyName("drop", is) + copyName("drop2", is) + copyName("a", is), "drop3drop3a2", "names of copies");
+}
+
 int main() {
     testPatches();
     testEditor();
@@ -891,6 +947,8 @@ int main() {
     same(play("a\n  sound bd\n  notes rand 7 to 7.5", "pitch"), "0-1:67", "a movement goes along with a sound");
     same(play("a\n  notes rand 0 to 7", ""), "line 1.1: this part has no sound yet. Add a line like: sound superpiano", "a movement without a sound");
     same(play("a: <bd cp]", ""), "line 1.10: this ] should be a >", "wrong bracket");
+
+    testOrder();
 
     printf("%d passed, %d failed\n", passed, failed);
     return failed > 0;

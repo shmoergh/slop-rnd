@@ -54,41 +54,6 @@ inline bool App::showSynth(const string& name) {
 
 // ---- sounds that are not made of modules yet
 
-inline std::vector<App::SoundText> App::soundTexts(const Block& b) const {
-    std::vector<SoundText> all;
-    for (int i = b.first; i <= b.last; i++) {
-        const string l = plain(lines[i]);
-        const size_t end = Compiler::comment(l), from = l.find_first_not_of(' ');
-        if (from == string::npos || from >= end) continue;
-        const size_t colon = l.find(':');
-        if (i == b.first) { if (colon < end) all.push_back({i, colon + 1, end}); continue; }
-        if (l.compare(from, 6, "sound ") == 0) all.push_back({i, from + 6, end});
-        const size_t inner = l.find(": sound ");
-        if (inner < end) all.push_back({i, inner + 8, end});
-    }
-    return all;
-}
-
-inline std::vector<App::Word> App::soundWords(const string& l, size_t from, size_t to) {
-    std::vector<Word> all;
-    for (size_t i = from; i < to;) {
-        if (!isalnum(static_cast<unsigned char>(l[i]))) { i++; continue; }
-        Word w{i, i, "", ""};
-        while (w.to < to && (isalnum(static_cast<unsigned char>(l[w.to])) || l[w.to] == '_')) w.to++;
-        w.sound = l.substr(i, w.to - i);
-        const bool number = w.sound.find_first_not_of("0123456789") == string::npos;
-        if (w.to + 1 < to && l[w.to] == ':' && isdigit(static_cast<unsigned char>(l[w.to + 1]))) {
-            size_t end = w.to + 1;
-            while (end < to && isdigit(static_cast<unsigned char>(l[end]))) end++;
-            w.n = l.substr(w.to + 1, end - w.to - 1);
-            w.to = end;
-        }
-        if (!(number && i > from && strchr("*/!@?(%,.", l[i - 1]))) all.push_back(w);
-        i = w.to;
-    }
-    return all;
-}
-
 inline std::vector<App::Draft> App::draftsOf(const Block& b) const {
     std::vector<Draft> all;
     const string part = partOf(lines[b.first]);
@@ -229,7 +194,7 @@ inline bool App::showDraft(const Draft& d) {
     return true;
 }
 
-// Writes it into the code above its part, which then plays it.
+// Writes it into the code under its part, which then plays it.
 inline void App::keepDraft() {
     Block b;
     const Draft d = draft;
@@ -246,9 +211,7 @@ inline void App::keepDraft() {
         lines.erase(lines.begin() + moved[i]);
         if (line >= moved[i] && line > 0) line--;
     }
-    lines.insert(lines.begin() + b.first, 2, Text());
-    lines[b.first] = U"synth " + decode(patch.name);
-    if (line >= b.first) line += 2;
+    putUnder(d.part, {U"synth " + decode(patch.name)});
     col = std::clamp(col, 0, int(lines[line].size()));
     origin = d;
     if (playing.count(d.part)) alsoRun = d.part;
@@ -286,8 +249,13 @@ inline void App::openSound() {
     Block b;
     string name;
     std::vector<Draft> here;
-    if (blockAt(line, b)) {
+    const int at = headAt >= 0 ? headAt : line;
+    screen.uncover(1);
+    headed.clear();
+    soundPart.clear();
+    if (blockAt(at, b)) {
         name = synthOf(lines[b.first]);
+        soundPart = partOf(lines[b.first]);
         if (name.empty())
             try {
                 here = draftsOf(b);
@@ -295,11 +263,13 @@ inline void App::openSound() {
                 for (const string& s : Compiler::compile(plainLines(blockText(b))).sounds) if (findSynth(s, own)) { name = s; break; }
             } catch (const Mistake&) {}
     }
-    if (name.empty() && !here.empty() && showDraft(here[0])) return;
+    const bool byHead = headAt >= 0;           // going back leaves the cursor where it is
+    headAt = -1;
+    if (name.empty() && !here.empty() && showDraft(here[0])) { if (byHead) headed = patch.name; return; }
     std::vector<string> all = synthNames();
     if (name.empty() && std::find(all.begin(), all.end(), patch.name) != all.end()) name = patch.name;
     if (name.empty() && !all.empty()) name = all[0];
-    if (!name.empty()) { showSynth(name); return; }
+    if (!name.empty()) { if (showSynth(name) && byHead) headed = name; return; }
     patch = Patch{};
     draft = {};
     for (const Draft& d : drafts()) if (showDraft(d)) break;
@@ -313,8 +283,10 @@ inline void App::closeSound() {
     dragFrom.clear();
     dragSlot = -1;
     Block b, here;                         // the cursor goes to the synth, unless a part that plays it is there
-    if (findSynth(patch.name, b) && blockAt(line, here) && !synthOf(lines[here.first]).empty() && here.first != b.first) { line = b.first; col = 0; }
-    follow = true;
+    const bool back = !headed.empty() && headed == patch.name;
+    if (!back && findSynth(patch.name, b) && blockAt(line, here) && !synthOf(lines[here.first]).empty() && here.first != b.first) { line = b.first; col = 0; }
+    follow = !back;
+    headed.clear();
     screen.uncover();
 }
 
@@ -351,17 +323,9 @@ inline void App::newSynth() {
         if (std::find(all.begin(), all.end(), n) == all.end()) name = n;
     }
     remember('x');
-    int at = 0;                            // after the other synths, or the tempo
-    Block b;
-    if (!all.empty() && findSynth(all.back(), b)) at = b.last + 1;
-    else for (int i = 0; i < int(lines.size()) && !at; i++) if (lines[i].compare(0, 6, U"tempo ") == 0) at = i + 1;
-    std::vector<Text> code;
-    if (at) code.push_back(U"");
-    code.push_back(U"synth " + decode(name));
+    std::vector<Text> code = {U"synth " + decode(name)};       // at the end, as no part plays it yet
     for (const char32_t* t : {U"  saw .8", U"  lpf 700 follow env .4", U"    res .2", U"  env", U"    decay .3", U"  out .8"}) code.push_back(t);
-    if (at >= int(lines.size()) || !blank(lines[at])) code.push_back(U"");
-    lines.insert(lines.begin() + at, code.begin(), code.end());
-    if (line >= at) line += int(code.size());
+    putAfter(shape().units.empty() ? nullptr : &shape().units.back(), code);
     showSynth(name);
     runSynth();
     strike();
@@ -694,6 +658,7 @@ inline void App::drawSound() {
     }
     screen.cover(board, BOARD);
 
+    drawWhose();
     drawNames();
     drawSlots(l);
     if (pianoOn() && !patch.name.empty()) drawPiano();

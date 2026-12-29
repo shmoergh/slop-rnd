@@ -207,11 +207,22 @@ inline void App::tapTempo() {
 
 // ---- drawing
 
+inline void App::showPanel(bool on) {
+    if (on == panelOn()) return;
+    settings["panel"] = on ? "on" : "off";
+    saveSettings();
+    follow = true;
+}
+
 inline void App::drawPanelTabs() {
+    // Down to put it away, up to bring it back
+    const int x = screen.ox + (PANEL_TABS - 4) * screen.cw, y = screen.oy + knobTop() * screen.ch + 9;
+    for (int j = 0; j < 10; j++) for (int side : {-1, 1}) screen.box(x + 14 + side * (panelOn() ? 9 - j : j) - (side < 0), y + j, 3, 1, PALETTE[AMBER]);
+
     const Text tabs[] = {U"part", U"knobs", U"keys", U"scenes"};
     for (int i = 0, at = PANEL_TABS; i < 4; at += int(tabs[i++].size()) + 3) {
         if (i) screen.put(at - 2, knobTop(), U'─', DIM);
-        screen.text(at, knobTop(), tabs[i], i == view ? BRIGHT : DIM, i == view);
+        screen.text(at, knobTop(), tabs[i], i == view && panelOn() ? BRIGHT : DIM, i == view && panelOn());
     }
 }
 
@@ -220,13 +231,14 @@ inline void App::drawKnobs(const Block* b) {
     int from = LEFT;
     const string synth = b ? synthOf(lines[b->first]) : "";
     Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : padsShown() ? U"scenes" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
-    if (name.size() > 21) name.resize(21);
+    if (name.size() > 17) name.resize(17);
     if (!name.empty()) {
         screen.text(LEFT, top, name, BRIGHT, true);
         from += int(name.size()) + 1;
     }
-    drawSoundLine(from, PANEL_TABS - 1);
+    drawSoundLine(from, PANEL_TABS - 5);
     drawPanelTabs();
+    if (!panelOn()) return;
     if (view == KNOBS_VIEW) { drawTurned(); return; }
     if (view == KEYS_VIEW) { drawProgrammed(); return; }
     if (padsShown()) { drawPads(); return; }

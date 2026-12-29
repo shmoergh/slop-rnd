@@ -73,11 +73,10 @@ inline void App::drawButtons(const string& part) {
     auto it = playing.find(part);
     bool muted = it != playing.end() && it->second;
     const bool sound = page == SOUND_PAGE, scan = sound && scanning, files = page == FILES_PAGE;
-    const bool own = hasKeyboard();           // a terminal can't send all of them
     const Player::State state = player.state();
     const Text names[] = {files ? naming ? U"done" : U"load" : sound ? U"try" : U"run", files ? U"keep" : scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",
                           state == Player::PLAYING && !playing.empty() ? U"pause" : U"play", U"stop", U"undo"};
-    const Text keys[] = {own ? U"enter" : U"E", files ? U"S" : sound && !scan ? U"D" : own && !sound ? U"M" : U"T", own ? U"space" : U"P", own ? U"." : U"K", U"Z"};
+    const string keys[] = {files ? "ENTER" : "ALT+ENTER", files ? "ALT+S" : sound && !scan ? "ALT+D" : "ALT+M", "ALT+SPACE", "ALT+.", "ALT+Z"};
 
     constexpr int BAR = 84, TEXT = 14, STEP = 11;
     const int above = screen.oy + buttonTop() * screen.ch;
@@ -98,8 +97,8 @@ inline void App::drawButtons(const string& part) {
             for (int j = 0; j < 14; j++) footer.fill(x - screen.cw + j, top + BAR - 14 + j, w - j, 1, light);
         } else if (i && !lit(i - 1)) footer.fill(x - screen.cw - 1, top + 16, 2, 52, BACK);
         screen.text(footer, x, top + TEXT, names[i], BACK, true);
-        footer.fill(x - 8, top + 44, int(keys[i].size()) * screen.cw + 16, 25, BACK);        // its key
-        screen.text(footer, x, top + TEXT + screen.ch, keys[i], light);
+        footer.fill(x - 5, top + 46, int(keys[i].size()) * 8 + 10, 21, BACK);        // its keys
+        screen.small(footer, x, top + 49, keys[i], light, true);
         sign(fill, signs[i], x + 112, top + TEXT + 7, BACK);
     }
     if (intro) uncoverFromLeft(footer, App::part(drawn - introSince, SWEEP - 0.3, 0.5));

@@ -1,5 +1,6 @@
 // Ordinary USB and Bluetooth keyboards, read directly from the kernel. A
-// terminal can't tell Ctrl+Enter from Enter, or that a key was let go.
+// terminal can't tell Ctrl+Enter from Enter, or that a key was let go. The left
+// Alt does the same as Ctrl, the right one types more signs.
 //
 // Which sign is on which key depends on the country, so the layouts are here.
 
@@ -85,7 +86,7 @@ public:
     KeyPress read(int code, int value) {      // value: 0 up, 1 down, 2 repeat
         const bool on = value != 0;
         switch (code) {
-            case 29: case 97: case 125: case 126: hold(ctrl, code, on); break;
+            case 29: case 56: case 97: case 125: case 126: hold(ctrl, code, on); break;
             case 42: case 54: hold(shift, code, on); break;
             case 100: alt = on; break;
             case 58: if (value == 1) caps = !caps; break;

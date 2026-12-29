@@ -153,7 +153,7 @@ inline bool App::rowOf(int at, size_t column, int& row, int& left) const {
         const Visual& v = layout[i];
         if (v.line != at || int(column) < v.from || int(column) >= v.to) continue;
         row = TOP + int(i) - scroll;
-        left = CODE + int(column) - v.from;
+        left = CODE + v.left + int(column) - v.from;
         return true;
     }
     return false;
@@ -198,7 +198,7 @@ inline void App::drawSquares() {
             Block b;
             Socket s;
             if (v.from || !blockAt(v.line, b) || !findSocket(plainLines(blockText(b)), size_t(v.line - b.first), s)) continue;
-            around(r, CODE + int(s.from), s.to - s.from, 5, 1, DIM);
+            around(r, CODE + v.left + int(s.from), s.to - s.from, 5, 1, DIM);
         }
         Plug p;
         if (plugAt(finger.x, finger.y, p)) {

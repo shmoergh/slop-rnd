@@ -82,6 +82,7 @@ screen; a deck can give them keys of their own later. *The keys are proposed.*
 | Back to safety | Ctrl+Shift+. | The last state that played 8 bars without an error |
 | Mute | Ctrl+M | The part at the cursor |
 | Undo, redo | Ctrl+Z, Ctrl+Shift+Z | |
+| Copy | Ctrl+D | The part, sound or scene at the cursor |
 | Help | F1 | The card for the word at the cursor |
 | Yours to program | F2 to F12 | In the piece, see below |
 

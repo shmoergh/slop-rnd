@@ -10,7 +10,7 @@ inline void App::drawAround(const Block* current) {
     auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
     const int height = codeBottom() - TOP, top = screen.oy + TOP * screen.ch, bottom = screen.oy + codeBottom() * screen.ch;
     auto y = [&](int i) { return screen.oy + (TOP + i - scroll) * screen.ch; };
-    auto ends = [&](int i) { return screen.ox + (CODE + layout[size_t(i)].to - layout[size_t(i)].from) * screen.cw; };       // of the text in a row
+    auto ends = [&](int i) { return screen.ox + (CODE + layout[size_t(i)].left + layout[size_t(i)].to - layout[size_t(i)].from) * screen.cw; };       // of the text in a row
     const Player::State state = player.state();
 
     for (int i = 0; i < int(layout.size()) && i < scroll + height;) {
@@ -29,7 +29,8 @@ inline void App::drawAround(const Block* current) {
         if (it != playing.end() && state != Player::STOPPED) {
             if (it->second) {
                 const int x = std::max(ends(first) + 2 * screen.cw, 547);
-                if (first >= scroll && x < 690) stripes(fill, x, y(first) + 8, 736 - x, 12, PALETTE[DIM]);
+                const int right = std::min(marksLeft() - 8, 736);
+                if (first >= scroll && x < right - 40) stripes(fill, x, y(first) + 8, right - x, 12, PALETTE[DIM]);
             } else {
                 // Six steps at the edge of the screen, the same for every part. Two lines without
                 // a gap leave room for three.
@@ -55,7 +56,7 @@ inline void App::drawAround(const Block* current) {
         }
 
         // Light that runs down through it
-        const int up = y(first) - 3, down = y(next) + 3, left = 29;
+        const int up = first >= scroll ? std::max(y(first) - 3, top) : y(first) - 3, down = y(next) + 3, left = 29 + layout[size_t(first)].left * screen.cw;
         int right = 779;                       // or left of the squares, when a corner would be under one
         for (int k = 1; k <= SQUARES; k++) for (int cy : {up + 7, down - 7}) if (std::abs(cy - squareY(k)) < SQUARE / 2 + 9) right = 744;
         if (drawn - beam.since < BEAM && blockText(b) == beam.block) {
@@ -88,7 +89,8 @@ inline void App::drawAround(const Block* current) {
             // At the right, and left of a square that is there
             bool beside = false;
             for (int k = 1; k <= SQUARES; k++) beside = beside || std::abs(y(row) + 14 - squareY(k)) < SQUARE / 2 + 10;
-            const int x = (beside ? std::min(right - 8, 744) : right - 8) - plateWidth(label);
+            const bool marked = markStep() && row == first && !part.empty();
+            const int x = (marked ? marksLeft() - 6 : beside ? std::min(right - 8, 744) : right - 8) - plateWidth(label);
             if (ends(row) + 8 > x || (row == first && it != playing.end() && it->second)) continue;
             plate(fill, small, x, y(row) + 5, label, PALETTE[BRIGHT]);
             break;

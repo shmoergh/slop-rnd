@@ -1,0 +1,278 @@
+// How a piece is put together: which sound belongs to which part, and who plays
+// in a scene. It only looks at the text and changes it, without a screen.
+
+#pragma once
+
+#include "language.hpp"
+#include "text.hpp"
+
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <string>
+#include <vector>
+
+// ---- the sounds that a part names
+
+struct SoundText { int line; size_t from, to; };                        // where some are written
+struct SoundWord { size_t from, to; std::string sound, n; };            // one of them, and its sample number
+
+inline std::vector<SoundWord> soundWords(const std::string& l, size_t from, size_t to) {
+    std::vector<SoundWord> all;
+    for (size_t i = from; i < to;) {
+        if (!isalnum(static_cast<unsigned char>(l[i]))) { i++; continue; }
+        SoundWord w{i, i, "", ""};
+        while (w.to < to && (isalnum(static_cast<unsigned char>(l[w.to])) || l[w.to] == '_')) w.to++;
+        w.sound = l.substr(i, w.to - i);
+        const bool number = w.sound.find_first_not_of("0123456789") == std::string::npos;
+        if (w.to + 1 < to && l[w.to] == ':' && isdigit(static_cast<unsigned char>(l[w.to + 1]))) {
+            size_t end = w.to + 1;
+            while (end < to && isdigit(static_cast<unsigned char>(l[end]))) end++;
+            w.n = l.substr(w.to + 1, end - w.to - 1);
+            w.to = end;
+        }
+        if (!(number && i > from && strchr("*/!@?(%,.", l[i - 1]))) all.push_back(w);
+        i = w.to;
+    }
+    return all;
+}
+
+// In the lines of a part, from the one with its name.
+inline std::vector<SoundText> soundTexts(const std::vector<Text>& lines, int first, int last) {
+    std::vector<SoundText> all;
+    for (int i = first; i <= last; i++) {
+        const std::string l = plain(lines[size_t(i)]);
+        const size_t end = Compiler::comment(l), from = l.find_first_not_of(' ');
+        if (from == std::string::npos || from >= end) continue;
+        const size_t colon = l.find(':');
+        if (i == first) { if (colon < end) all.push_back({i, colon + 1, end}); continue; }
+        if (l.compare(from, 6, "sound ") == 0) all.push_back({i, from + 6, end});
+        const size_t inner = l.find(": sound ");
+        if (inner < end) all.push_back({i, inner + 8, end});
+    }
+    return all;
+}
+
+// ---- the parts of a scene
+
+struct ScenePart {
+    std::string name;
+    int line;                                 // of the scene, from 0
+    size_t from, to;
+    int last;                                 // of the lines under it
+    bool changed;                             // the scene does something to it
+};
+
+inline std::vector<ScenePart> sceneParts(const std::vector<Text>& code) {
+    std::vector<ScenePart> all;
+    size_t indent = 0, group = 0;             // where the parts of the last line start in the list
+    for (int i = 0; i < int(code.size()); i++) {
+        std::string l = plain(code[size_t(i)]);
+        l.resize(Compiler::comment(l));
+        size_t at = l.find_first_not_of(' ');
+        if (at == std::string::npos) continue;
+        if (!i) {
+            at = l.find(':');
+            if (at == std::string::npos) continue;
+            at++;
+        } else {
+            if (!indent) indent = at;
+            if (at > indent) {
+                for (size_t k = group; k < all.size(); k++) { all[k].last = i; all[k].changed = true; }
+                continue;
+            }
+        }
+        group = all.size();
+        const size_t colon = std::min(l.find(':', at), l.size());
+        const bool changed = l.find_first_not_of(' ', std::min(colon + 1, l.size())) != std::string::npos;
+        while ((at = l.find_first_not_of(' ', at)) < colon) {
+            const size_t to = std::min(l.find_first_of(" :", at), l.size());
+            all.push_back({l.substr(at, to - at), i, at, to, i, changed});
+            at = to;
+        }
+    }
+    return all;
+}
+
+// What the scene does to a part, as lines of their own.
+inline std::vector<Text> changesIn(const std::vector<Text>& code, const std::string& part) {
+    std::vector<Text> out;
+    for (const ScenePart& p : sceneParts(code)) {
+        if (p.name != part || !p.changed) continue;
+        const Text& l = code[size_t(p.line)];
+        const std::string s = plain(l);
+        const size_t end = Compiler::comment(s), colon = s.find(':', p.to);
+        const size_t from = p.line && colon < end ? s.find_first_not_of(' ', colon + 1) : std::string::npos;
+        if (from < end) out.push_back(l.substr(from, s.find_last_not_of(' ', end - 1) + 1 - from));
+        size_t least = Text::npos;
+        for (int i = p.line + 1; i <= p.last; i++) if (!blank(code[size_t(i)])) least = std::min(least, code[size_t(i)].find_first_not_of(U' '));
+        for (int i = p.line + 1; i <= p.last; i++) if (!blank(code[size_t(i)])) out.push_back(code[size_t(i)].substr(least));
+    }
+    return out;
+}
+
+inline std::vector<Text> withoutPart(std::vector<Text> code, const std::string& part) {
+    const std::vector<ScenePart> all = sceneParts(code);
+    for (const ScenePart& p : all) {
+        if (p.name != part) continue;
+        Text& l = code[size_t(p.line)];
+        const auto beside = std::count_if(all.begin(), all.end(), [&](const ScenePart& q) { return q.line == p.line; });
+        if (beside == 1 && p.line) { code.erase(code.begin() + p.line, code.begin() + p.last + 1); break; }
+        if (beside == 1) { l.erase(l.find(U':')); break; }
+        size_t from = p.from, to = p.to;
+        while (to < l.size() && l[to] == U' ') to++;
+        if (to == l.size() || l[to] == U':' || l[to] == U'#') { to = p.to; while (from && l[from - 1] == U' ') from--; }       // the last one
+        l.erase(from, to - from);
+        break;
+    }
+    return code;
+}
+
+inline std::vector<Text> withPart(std::vector<Text> code, const std::string& part, const std::vector<Text>& changes = {}) {
+    std::vector<ScenePart> all = sceneParts(code);
+    auto is = [&](const ScenePart& p) { return p.name == part; };
+    if (std::any_of(all.begin(), all.end(), is)) {
+        if (changes.empty()) return code;
+        code = withoutPart(code, part);
+        all = sceneParts(code);
+    }
+    size_t indent = 2;
+    for (size_t i = code.size(); i-- > 1;) if (!blank(code[i])) indent = std::min(code[i].find_first_not_of(U' '), i + 1 == code.size() ? Text::npos : indent);
+    for (const ScenePart& p : all) if (p.line) indent = plain(code[size_t(p.line)]).find_first_not_of(' ');
+    if (changes.empty())                       // next to others that nothing is done to
+        for (size_t i = all.size(); i-- > 0;) {
+            Text& l = code[size_t(all[i].line)];
+            if (!all[i].line || all[i].changed || l.size() + part.size() > 40 || l.find_first_of(U":#") != Text::npos) continue;
+            l.erase(l.find_last_not_of(U' ') + 1);
+            l += U" " + decode(part);
+            return code;
+        }
+    code.push_back(Text(indent, U' ') + decode(part));
+    for (const Text& c : changes) code.push_back(Text(indent + 2, U' ') + c);
+    return code;
+}
+
+// ---- the whole piece
+
+struct Shape {
+    enum Kind { OTHER, PART, SOUND, SCENE };
+    struct Unit {
+        Kind kind = OTHER;
+        std::string name;
+        int first = 0, last = 0, gap = 0;     // gap: the last of the empty lines after it
+        std::vector<std::string> users;       // of a sound: the parts that play it
+        int owner = -1;                       // the first of them
+        bool tied = false;                    // it stands right under that one
+        std::vector<ScenePart> parts;         // of a scene
+        bool has(const std::string& part) const { return std::any_of(parts.begin(), parts.end(), [&](const ScenePart& p) { return p.name == part; }); }
+    };
+    std::vector<Unit> units;
+    std::vector<int> at;                      // the unit of each line, or -1
+
+    const Unit* find(Kind kind, const std::string& name) const {
+        for (const Unit& u : units) if (u.kind == kind && u.name == name) return &u;
+        return nullptr;
+    }
+    std::vector<const Unit*> all(Kind kind) const {
+        std::vector<const Unit*> out;
+        for (const Unit& u : units) if (u.kind == kind) out.push_back(&u);
+        return out;
+    }
+    // The last unit that goes with one: a part's sounds stay with it.
+    size_t endOf(const Unit& u) const {
+        size_t i = size_t(&u - units.data());
+        while (u.kind == PART && i + 1 < units.size() && units[i + 1].tied) i++;
+        return i;
+    }
+};
+
+inline Shape shapeOf(const std::vector<Text>& lines) {
+    Shape s;
+    s.at.assign(lines.size(), -1);
+    for (int i = 0; i < int(lines.size()); i++) {
+        const Text& l = lines[size_t(i)];
+        if (!blank(l) && l[0] != U' ') {
+            Shape::Unit u;
+            const std::string p = plain(l);
+            u.first = u.last = u.gap = i;
+            u.name = Compiler::partName(p);
+            if (!u.name.empty()) u.kind = Shape::PART;
+            else for (auto& [word, kind] : {std::pair("synth ", Shape::SOUND), std::pair("scene ", Shape::SCENE)}) {
+                if (p.compare(0, 6, word) != 0) continue;
+                const size_t from = std::min(p.find_first_not_of(' ', 6), p.size());
+                u.name = p.substr(from, p.find_first_of(kind == Shape::SCENE ? " :#" : " #", from) - from);
+                if (!u.name.empty()) u.kind = kind;
+            }
+            s.units.push_back(u);
+        }
+        if (s.units.empty()) continue;
+        s.at[size_t(i)] = int(s.units.size()) - 1;
+        s.units.back().gap = i;
+        if (!blank(l)) s.units.back().last = i;
+    }
+    for (size_t k = 0; k < s.units.size(); k++) {
+        Shape::Unit& u = s.units[k];
+        if (u.kind == Shape::SCENE) u.parts = sceneParts({lines.begin() + u.first, lines.begin() + u.last + 1});
+        if (u.kind != Shape::PART) continue;
+        for (const SoundText& t : soundTexts(lines, u.first, u.last))
+            for (const SoundWord& w : soundWords(plain(lines[size_t(t.line)]), t.from, t.to))
+                for (Shape::Unit& v : s.units) {
+                    if (v.kind != Shape::SOUND || v.name != w.sound || std::find(v.users.begin(), v.users.end(), u.name) != v.users.end()) continue;
+                    v.users.push_back(u.name);
+                    if (v.owner < 0) v.owner = int(k);
+                }
+    }
+    for (size_t k = 1; k < s.units.size(); k++) {
+        Shape::Unit& u = s.units[k];
+        const Shape::Unit& before = s.units[k - 1];
+        u.tied = u.kind == Shape::SOUND && u.owner >= 0 && (int(k) - 1 == u.owner || (before.tied && before.owner == u.owner));
+    }
+    return s;
+}
+
+// Puts each sound under the first part that plays it, and those that nobody
+// plays at the end. "from" is where each line was, or -1 for a new one.
+inline std::vector<Text> tidied(const std::vector<Text>& lines, std::vector<int>& from) {
+    const Shape s = shapeOf(lines);
+    std::vector<Text> out;
+    from.clear();
+    auto put = [&](int a, int b) { for (int i = a; i <= b; i++) { out.push_back(lines[size_t(i)]); from.push_back(i); } };
+    auto gap = [&] { if (!out.empty() && !blank(out.back())) { out.push_back(U""); from.push_back(-1); } };
+    // What is written right above a sound goes along
+    std::vector<int> moves(s.units.size(), -1);                          // to the sound that takes it along
+    for (size_t k = s.units.size(); k-- > 0;) {
+        const Shape::Unit& u = s.units[k];
+        if (u.kind == Shape::SOUND && !u.tied) moves[k] = int(k);
+        else if (k + 1 < s.units.size() && moves[k + 1] >= 0 && u.gap == u.last && lines[size_t(u.first)][0] == U'#') moves[k] = moves[k + 1];
+    }
+    auto bring = [&](int owner) {
+        for (size_t k = 0; k < s.units.size(); k++) {
+            if (moves[k] < 0 || s.units[size_t(moves[k])].owner != owner) continue;
+            if (owner < 0 && (k == 0 || moves[k - 1] != moves[k])) gap();
+            put(s.units[k].first, s.units[k].last);
+        }
+    };
+    if (!s.units.empty()) put(0, s.units[0].first - 1);
+    for (size_t k = 0; k < s.units.size(); k++) {
+        const Shape::Unit& u = s.units[k];
+        if (moves[k] >= 0) continue;
+        put(u.first, u.last);
+        // Its sounds follow after the ones that are there already
+        const int owner = u.kind == Shape::PART ? int(k) : u.tied ? u.owner : -1;
+        const bool more = k + 1 < s.units.size() && s.units[k + 1].tied;
+        const size_t was = out.size();
+        if (owner >= 0 && !more) bring(owner);
+        put(u.last + 1, u.gap);
+        if (out.size() > was && u.gap == u.last && k + 1 < s.units.size()) gap();
+    }
+    bring(-1);
+    if (s.units.empty()) put(0, int(lines.size()) - 1);
+    return out;
+}
+
+// bass2 for bass, drop3 for drop2: the first that is free.
+inline std::string copyName(const std::string& name, const std::function<bool(const std::string&)>& taken) {
+    const size_t end = name.find_last_not_of("0123456789") + 1;
+    const std::string word = end ? name.substr(0, end) : name;
+    for (int i = 2;; i++) if (!taken(word + std::to_string(i))) return word + std::to_string(i);
+}

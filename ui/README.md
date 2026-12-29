@@ -24,6 +24,8 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
 | `menus.hpp` | The bars at the top and the bottom of every page |
 | `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
+| `order.hpp` | Which sound belongs to which part, who plays in a scene, and changing that in the text |
+| `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
 | `code_page.hpp` `panel.hpp` `scenes.hpp` | The code, and the part, knobs, keys and scenes under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
@@ -36,6 +38,19 @@ part you are in, amber is playing, dim is muted or not started. The six steps at
 the left edge of the screen show how loud a playing part is, up to -6 dB. A muted
 part has stripes. The part you are in has corners around it, and says `CHANGED`
 until you run it again. When you run it, light runs down through it once.
+
+**Scenes** are in the strip above the code, each with its key. The one that plays is
+lit, the next one fills up. A missing corner means that its text was changed and not
+run yet. Their text is hidden until you hold a finger on one and choose `edit`. It
+goes again when the cursor leaves it, or with Escape.
+
+**Marks** behind the name of a part show the scenes it plays in, by their first
+letters. The bright ones are of the scene that plays.
+
+**Sounds** stand under the part that plays them, tied to it by a line. `sound of bass`
+is how the line `synth bass` looks until the cursor is on it. One that several parts
+play is under the first and names them all. `NOT USED` is one that no part plays.
+
 The line above the panel is the sound that comes out. In a pause it is striped on
 every page, and says for how long.
 
@@ -57,8 +72,12 @@ when you tap it.
 | Start a [scene](../docs/language.md#scenes) | F2 to F12, those without a job | the same |
 | Sound page, scanner, files, and back | Ctrl+O, Ctrl+N, Ctrl+F | the same |
 | Keep a take, on any page | Ctrl+S | the same |
+| Copy the part, sound or scene at the cursor | Ctrl+D | the same |
+| Put each sound under its part | Ctrl+L | the same |
+| Hide the panel under the code, and bring it back | Ctrl+B | the same |
 
-The bar at the bottom shows these keys without the Ctrl: `space` is Ctrl+Space.
+The left Alt does the same as Ctrl, and is what the bar at the bottom shows:
+`ALT+SPACE`. The right one types signs.
 The light in the top bar flashes on every beat, stays on in a pause and is off
 when nothing plays. The small bars next to it are how busy the sound engine was in
 the last minute; twice as high is four times as much.
@@ -86,10 +105,19 @@ instead, hold it down for some seconds.
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
 | Tap `part`, `knobs`, `keys` or `scenes` | What the panel under the code shows |
+| Tap the arrow next to them | Hide the panel, so that there is room for more code, or bring it back |
+| Tap a scene in the strip | It starts at the next bar |
+| Tap `+` in the strip | A new scene, with the parts that play now |
+| Tap a mark behind a part | The part goes into that scene or out of it. If the scene plays, from the next bar |
+| Pull the name of a part onto a scene | It plays there too, with the lines it has in the scene that plays |
+| Tap `sound of bass` | Opens that sound. Escape, or a tap on its name at the top, goes back to where you were |
+| Hold a finger on a scene, the name of a part or a sound | What can be done with it: `copy`, `edit`, `sound`, `remove`, `tidy` |
 | Tap a pad under `scenes` | That [scene](../docs/language.md#scenes) starts at the next bar |
 
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or
 the one the part there plays. All changes go into the code right away.
+The line at the top says whose sound it is. When several parts play it, a change is for
+all of them, and `own copy` gives this part one for itself.
 
 Parts that play samples or a synth of SuperDirt are there too, next to your own
 sounds. Looking at them changes nothing. The first change writes the sound into
