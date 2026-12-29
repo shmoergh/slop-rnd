@@ -27,7 +27,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `order.hpp` | Which sound belongs to which part, who plays in a scene, and changing that in the text |
 | `patterns.hpp` | The beats, melodies and sounds of the library, the four moves, steps to tap |
 | `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
-| `code_page.hpp` `panel.hpp` `scenes.hpp` | The code, and the part, knobs, keys and scenes under it |
+| `code_page.hpp` `panel.hpp` `scenes.hpp` `global.hpp` | The code, and the part, knobs, keys, scenes and everything together under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `library_page.hpp` | The library, and trying things in the piece |
@@ -107,7 +107,7 @@ instead, hold it down for some seconds.
 | Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
-| Tap `part`, `knobs`, `keys` or `scenes` | What the panel under the code shows |
+| Tap `part`, `knobs`, `keys`, `scenes` or `global` | What the panel under the code shows |
 | Tap the arrow next to them | Hide the panel, so that there is room for more code, or bring it back |
 | Tap a scene in the strip | It starts at the next bar |
 | Tap `+` in the strip | A new scene, with the parts that play now |
@@ -116,6 +116,9 @@ instead, hold it down for some seconds.
 | Tap `sound of bass` | Opens that sound. Escape, or a tap on its name at the top, goes back to where you were |
 | Hold a finger on a scene, the name of a part or a sound | What can be done with it: `copy`, `edit`, `sound`, `remove`, `tidy` |
 | Tap a pad under `scenes` | That [scene](../docs/language.md#scenes) starts at the next bar |
+| Slide `compress`, `low`, `mid` or `high` under `global` | Changes [everything together](../docs/language.md#everything-together), and writes it into the code |
+| Tap a part under `global` | The others dip when it plays. Again: no more |
+| Tap the loudness under `global` | Puts out `TOO LOUD`, which stays lit until then |
 
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or
 the one the part there plays. All changes go into the code right away.

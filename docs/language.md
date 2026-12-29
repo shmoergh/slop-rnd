@@ -137,6 +137,45 @@ SuperDirt has.
   `saw` `isaw` `tri` `square` `rand` `drift`, and `knob`, see below.
 - `notes rand 0 to 7 steps 8` takes 8 values a bar from a movement.
 
+**Louder and quieter by itself**, right under a part, not inside its rhythm:
+
+```
+kick: 909*4
+  sidechain control
+    release .3
+
+bass
+  notes 0 ~ 0 3
+  sound supersaw
+  compress .3
+  sidechain .5
+```
+
+- `compress .3` evens out how loud a part is, from 0 to 1. `attack` and `release` under
+  it say in seconds how fast it takes hold and lets go: `.01` and `.15` without them.
+- `sidechain control` makes the others dip when this part plays, and `release` under it
+  how long they take to come back. Only one part can do it: run a second one, and the
+  first one loses its line.
+- `sidechain .5` is how far this part dips, from 0 to 1. The first time a part gets
+  `sidechain control`, every other part with `notes` or `chords` gets this line. Change it
+  or delete it as you like. Beats dip only if you write it there.
+
+## Everything together
+
+```
+global
+  compress .4
+    attack .02
+    release .2
+  low 2
+  mid 0
+  high -1
+```
+
+`low`, `mid` and `high` are in dB, from -24 to 24. Every value is a single number or a
+[knob](#knobs). It counts as soon as you run it, and is gone when you delete it. The
+view `global` under the code writes it for you.
+
 ## Knobs
 
 There are eight. A knob moves a value while the music plays:

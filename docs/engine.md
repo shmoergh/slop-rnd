@@ -3,7 +3,7 @@
 slop2 talks to SuperCollider only through the messages below, all of them OSC over
 UDP on the same machine. Whatever understands them can take SuperCollider's
 place. `ui/player.hpp` and `ui/meters.hpp` send them; `bench/synths.scd`,
-`bench/transport.scd` and `bench/meters.scd` are the other side.
+`bench/transport.scd`, `bench/dynamics.scd` and `bench/meters.scd` are the other side.
 
 ## To the language side, port 57120
 
@@ -45,7 +45,9 @@ forget and sends them again when it goes on, so each one plays once.
 | --- | --- | --- |
 | `/c_set` | Bus and value in pairs | Where the knobs are. Sent when one is turned, and all of them once a second |
 | `/status` | None | Asks for the load, once a second |
-| `/c_getn` | 15600, 13 | Asks how loud every channel is, and how far the wave below has been written |
+| `/c_getn` | 15600, 16 | Asks how loud every channel is, how far the wave below has been written, how loud everything is before the limiter, how many dB `global` takes away, and how far the parts dip |
+| `/c_setn` | 15640, 6 values | `global`: compress, attack, release, low, mid, high |
+| `/n_run` | 999, 0 or 1 | Whether `global` does anything at all |
 | `/b_getn` | 262143, 0, 512 | Asks for the wave: the last 43 ms, as 512 points |
 | `/c_setn` | 15620, 13 values | How much of each of the 12 channels, and of everything together, is in that wave |
 
@@ -59,9 +61,20 @@ puts them on 16000 to 16255, where the notes read them.
 A bus holds the value itself, how far a dial is turned from 0 to 1, or a volume
 as SuperDirt's `amp`, because its `gain` can't move during a note.
 
+## Compressor and sidechain
+
+A note can have `compress`, `compattack`, `comprelease` and `sidechain`, or `sidekey` and
+`siderelease` when its part leads. Every channel has two effects for these, which sleep
+until a note asks for them. The one of the part that leads writes how far to dip on bus
+15615, and the others turn themselves down by it. That is all they share.
+
+`slop2Global` is node 999: the equalizer and the compressor for everything. It rests
+unless the code asks for it.
+
 ## Before the speakers
 
-`slop2Master` is the last step. It fades the few milliseconds around a pause or a
+`slop2Master` is the last step. It measures how loud everything is, before anything is
+held back. It fades the few milliseconds around a pause or a
 stop, so that they don't click, and keeps the sum of everything below the limit.
 SuperDirt's own limiters, one on every channel, are off: they delayed all sound by
 20 ms and did nothing for the sum.

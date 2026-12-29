@@ -120,6 +120,7 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
             try {
                 Program p = Compiler::compile(plainLines(t));
                 if (p.tempo > 0) a.tempo = p.tempo;
+                if (p.global.present) a.global = p.global;
                 if (p.key || p.scene) continue;
                 next->known[nameOf(t)] = t;
                 if (p.patch) {

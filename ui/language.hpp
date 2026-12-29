@@ -33,6 +33,7 @@ struct Program {
     std::shared_ptr<const Patch> patch;        // a synth
     double tempo = 0;                          // beats per minute, 0 when not given
     std::string scale;                         // "a minor", for every part without its own
+    Global global;                             // what is done to everything together
     Pattern pattern;
     std::set<std::string> sounds;
 };
@@ -145,7 +146,7 @@ static const std::map<std::string, Control> CONTROLS = [] {
                              "leslie", "lrate", "lsize", "voice", "detune", "slide", "semitone", "resonance", "cutoff",
                              "hcutoff", "hresonance", "bandf", "bandq", "djf", "orbit", "channel", "overgain", "overshape",
                              "loop", "lock", "nudge", "n", "fshift", "fshiftnote", "fshiftphase", "velocity", "expression",
-                             "pitch1", "pitch2", "pitch3", "lfo", "rate", "sustain", "size"})
+                             "pitch1", "pitch2", "pitch3", "lfo", "rate", "sustain", "size", "compress", "sidechain"})
         all[same] = {same, true};
     for (auto& also : std::map<std::string, std::string>{
              {"lpf", "cutoff"}, {"lpq", "resonance"}, {"res", "resonance"}, {"hpf", "hcutoff"}, {"hpq", "hresonance"},
@@ -160,6 +161,9 @@ static const std::map<std::string, Control> CONTROLS = [] {
 // Lines that take other lines under them, and what those lines then do.
 static const std::set<std::string> BLOCKS = {"every", "sometimes", "often", "rarely", "chance", "bars", "when", "off",
                                              "layer", "right", "chunk", "inside"};
+// Settings that take a few more under them, and what the sound engine calls those.
+static const std::map<std::string, std::map<std::string, std::string>> DETAILS = {
+    {"compress", {{"attack", "compattack"}, {"release", "comprelease"}}}, {"sidechain", {{"release", "siderelease"}}}};
 static const std::set<std::string> CHANGES = {
     "fast", "slow", "hurry", "reverse", "rev", "palindrome", "early", "late", "swing", "repeat", "ply", "iter", "drop", "echo", "chop",
     "striate", "slice", "steps", "linger", "shuffle", "scramble", "mask", "loopat", "octave", "transpose", "add"};
@@ -490,7 +494,7 @@ public:
         while (i < line.size() && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z') || line[i] == '_' ||
                                    (i && ((line[i] >= '0' && line[i] <= '9') || line[i] == '-')))) i++;
         std::string name = line.substr(0, i);
-        if (name == "tempo" || name == "synth" || ((name == "key" || name == "scene") && i + 1 < line.size() && line[i] == ' ' && line[i + 1] != '#') || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
+        if (name == "tempo" || name == "synth" || name == "global" || ((name == "key" || name == "scene") && i + 1 < line.size() && line[i] == ' ' && line[i + 1] != '#') || (i < line.size() && line[i] != ':' && line[i] != ' ')) return "";
         size_t rest = line.find_first_not_of(' ', i);
         return rest == std::string::npos || line[i] == ':' || line[rest] == '#' ? name : "";
     }
@@ -560,9 +564,14 @@ private:
             if (next >= code.size()) break;
             size_t deeper = code[next].find_first_not_of(' ');
             if (deeper <= indent) continue;
-            if (!BLOCKS.count(out.back().word)) fail(out.back().word + " can't have lines under it", int(next), deeper);
+            const auto details = DETAILS.find(out.back().word);
+            if (!BLOCKS.count(out.back().word) && details == DETAILS.end()) fail(out.back().word + " can't have lines under it", int(next), deeper);
             n = next;
-            for (Line& under : readLines(n, deeper)) out.back().under.push_back(under);
+            for (Line& under : readLines(n, deeper)) {
+                if (details != DETAILS.end() && !details->second.count(under.word))
+                    fail(details->first + " can have " + (details->second.size() > 1 ? "attack and release" : "release") + " under it, not " + under.word, under.line, under.indent);
+                out.back().under.push_back(under);
+            }
         }
         return out;
     }
@@ -702,6 +711,11 @@ private:
             for (n++; n < code.size(); n++) if (!code[n].empty()) fail("scale can't have lines under it", int(n), 0);
             return out;
         }
+        if (head == "global") {
+            n++;
+            global(n);
+            return out;
+        }
         out.part = partName(head);
         if (out.part.empty()) {
             std::string word = head.substr(0, head.find(' '));
@@ -745,6 +759,40 @@ private:
         out.pattern = apply(out.pattern, lines);
         test(first);
         return out;
+    }
+
+    // global, and under it what is done to everything together
+    void global(size_t n) {
+        out.global.present = true;
+        size_t indent = 0, last = 0;
+        std::string over;                      // the word that this line is under
+        for (; n < code.size(); n++) {
+            const std::string& l = code[n];
+            if (l.empty()) continue;
+            Line own;
+            own.line = int(n);
+            own.indent = l.find_first_not_of(' ');
+            own.from = std::min(l.find(' ', own.indent), l.size());
+            own.to = l.size();
+            own.word = l.substr(own.indent, own.from - own.indent);
+            if (!indent) indent = own.indent;
+            const bool under = own.indent > indent;
+            if (own.indent < indent || (under && (over != "compress" || (last > indent && own.indent != last)))) fail("this line should start under the one above it", int(n), own.indent);
+            last = own.indent;
+            const bool detail = own.word == "attack" || own.word == "release";
+            int which = -1;
+            for (int w = 0; w < Global::COUNT; w++) if (own.word == Global::WORDS[w]) which = w;
+            if (which < 0) fail("global can have compress, low, mid and high under it, not " + own.word, int(n), own.indent);
+            if (detail != under) fail(detail ? own.word + " goes under compress, further in" : own.word + " goes right under global", int(n), own.indent);
+            if (!under) over = own.word;
+            const Pattern v = value(own, [&](const Atom& a) { return wantNumber(own.word, a); });
+            budget = 1000;                     // one bar of a single setting
+            const Events events = v({0, 1});
+            if (events.empty() || (!v.constant && (events.size() > 1 || events[0].atom.live < 0))) fail(own.word + " needs one number here, or a knob, like: " + own.word + (which >= Global::LOW ? " knob 1 -12 to 12" : " knob 1"), int(n), own.from);
+            const Atom a = events[0].atom;
+            if (which >= Global::LOW && a.live < 0 && std::fabs(a.number) > 24) fail(own.word + " is in dB, from -24 to 24", int(n), own.from);
+            out.global.all[size_t(which)] = {a.number, a.live};
+        }
     }
 
     static bool known(const std::string& w) { return SOURCES.count(w) || CHANGES.count(w) || BLOCKS.count(w) || CONTROLS.count(w); }
@@ -929,6 +977,26 @@ private:
         return sample(p, v, [name](Event& e, const Event& o) { e.controls[name] = Atom(numberOr(e.controls, name.c_str(), 0) + o.atom.number); });
     }
 
+    // "compress .4" and "sidechain .5", with attack and release under them, and
+    // "sidechain control", which pushes the others down.
+    Change squeeze(const Line& l) {
+        std::vector<std::pair<std::string, Pattern>> all;
+        const std::string& s = code[size_t(l.line)];
+        const size_t from = std::min(s.find_first_not_of(' ', l.from), l.to);
+        const bool leads = l.word == "sidechain" && s.substr(from, l.to - from) == "control";
+        if (leads) all.push_back({"sidekey", pure(Atom(1))});
+        else all.push_back({l.word, value(l, [&](const Atom& a) {
+            return a.numeric ? "" : l.word == "sidechain" ? "sidechain needs a number, like .5, or the word control, not " + a.word : wantNumber(l.word, a); })});
+        for (const Line& u : l.under) {
+            if (l.word == "sidechain" && !leads) fail("release goes under sidechain control. It says how long all the others dip", u.line, u.indent);
+            all.push_back({DETAILS.at(l.word).at(u.word), value(u, [&](const Atom& a) { return wantNumber(u.word, a); })});
+        }
+        return [all](Pattern p) {
+            for (auto& a : all) p = set(p, a.first, a.second);
+            return p;
+        };
+    }
+
     Change control(const Line& l, const Control& c) {
         const std::string& s = code[size_t(l.line)];
         size_t i = s.find_first_not_of(' ', l.from);
@@ -958,6 +1026,10 @@ private:
         using Atoms = std::vector<Atom>;
         const std::string& w = l.word;
         if (w == "scale") return scale(l);
+        if (DETAILS.count(w)) {
+            const size_t at = code[size_t(l.line)].find_first_not_of(' ', l.from);
+            if (!l.under.empty() || at >= l.to || !strchr("*+", code[size_t(l.line)][at])) return squeeze(l);
+        }
         if (w == "root") { Pattern v = value(l, checkNote); return [=](Pattern p) { return set(p, "root", v); }; }
         if (SOURCES.count(w)) {
             if (!nested) return [](Pattern p) { return p; };      // done by sources() already

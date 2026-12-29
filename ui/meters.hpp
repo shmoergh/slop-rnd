@@ -44,7 +44,7 @@ inline void App::ask() {
     askedAt = now();
     choose();
     auto message = [](std::string start, std::initializer_list<uint32_t> numbers) { for (uint32_t n : numbers) oscWord(start, n); return start; };
-    const std::string levels = message(std::string("/c_getn\0,ii\0", 12), {15600, 13});
+    const std::string levels = message(std::string("/c_getn\0,ii\0", 12), {15600, 16});
     const std::string points = message(std::string("/b_getn\0,iii\0\0\0\0", 16), {262143, 0, POINTS});
     std::string m("#bundle\0\0\0\0\0\0\0\0\1", 16);            // both at the same moment
     for (const std::string& each : {levels, points}) { oscWord(m, uint32_t(each.size())); m += each; }
@@ -76,6 +76,7 @@ inline bool App::hearMeters(const uint8_t* p, size_t n) {
     if (!points) {
         for (size_t i = 0; i < 12 && i < all.size(); i++) levels[i] = all[i];
         if (all.size() > 12) written = int(all[12]);
+        if (all.size() > 15) hearLoudness(all[13], all[14], all[15]);
         return true;
     }
     if (all.size() != size_t(POINTS)) return true;

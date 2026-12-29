@@ -295,9 +295,31 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    static constexpr int PANEL_TABS = 27;      // where their names start
-    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, SCENES_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 22;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, SCENES_VIEW, GLOBAL_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
+    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"scenes", U"global"};
+    static int panelTab(int i) { int at = PANEL_TABS; for (int k = 0; k < i; k++) at += int(Text(PANEL_NAMES[k]).size()) + 2; return at; }
+
+    // ---- everything together, see global.hpp
+
+    static constexpr int LOUD_BARS = 4, LOUD_STEPS = 32;     // what the picture of it shows
+    std::array<float, LOUD_BARS * LOUD_STEPS> loud{};        // before the limiter, 1 is the most that fits
+    int loudStep = 0;
+    bool over = false;                        // it was more, and nobody has seen the lamp yet
+    float squeezed = 0, dipping = 0;          // what the compressor takes away in dB, and how far parts are pushed down
+    Text dialed;                              // the block as the dials wrote it last
+    struct Lead { string part; int x, y, w; bool leads, dips; };
+
+    bool globalShown() const;
+    bool globalBlock(Block& b) const;
+    void turnGlobal(int k, double amount);
+    void lead(const string& part);
+    void noticeLead(const string& part, const Text& before);
+    std::vector<Lead> leads() const;
+    void touchGlobal(int row, int column);
+    void hearLoudness(float peak, float taken, float dip);
+    void drawGlobal();
 
     // One use of a knob in the code.
     struct Job { int knob, line; string part, word; KnobText text; };
@@ -801,4 +823,5 @@ private:
 #include "scan_page.hpp"
 #include "files_page.hpp"
 #include "library_page.hpp"
+#include "global.hpp"
 #include "intro.hpp"

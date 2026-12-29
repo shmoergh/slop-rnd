@@ -43,6 +43,7 @@ OSCdef(\slop2Stop, {
 			0.007.wait
 		};
 		apart.value;
+		server.sendMsg("/c_set", 15615, 0);          // nobody pushes the others down any more
 		server.sendMsg("/n_set", master.nodeID, \open, 1)
 	}
 }, '/slop2/stop');
@@ -51,15 +52,36 @@ OSCdef(\slop2Stop, {
 // turned. Smoothed, so that no steps are heard, they are read from 16000 on.
 SynthDef(\slop2Knobs, { Out.kr(16000, Lag.kr(In.kr(15700, 256), 0.012)) }).add;
 
+// The equalizer and the compressor for everything together. It has a node of its
+// own, 999, that the UI only runs when the code has a "global". The UI sets the
+// buses from 15640 on: compress, its attack and release, low, mid and high in dB.
+//   control bus 15613   how loud everything is before the limiter
+//               15614   how many dB the compressor takes away
+SynthDef(\slop2Global, {
+	var get = Lag.kr(In.kr(15640, 6), 0.02), sound = In.ar(0, dirt.numChannels), loud, turn;
+	var amount = get[0].clip(0, 1), most = amount.linlin(0, 1, -6, -26), ratio = amount.linlin(0, 0.25, 0, 0.7);
+	sound = BLowShelf.ar(sound, 120, 1, get[3].clip(-24, 24));
+	sound = BPeakEQ.ar(sound, 1000, 1.4, get[4].clip(-24, 24));
+	sound = BHiShelf.ar(sound, 6000, 1, get[5].clip(-24, 24));
+	loud = Amplitude.kr(sound.sum * 0.5, get[1].clip(0.0005, 1), get[2].clip(0.01, 4)).max(0.0001).ampdb;
+	turn = (loud - most).max(0) * ratio;
+	Out.kr(15614, turn);
+	ReplaceOut.ar(0, sound * (((-6 - most).max(0) * ratio * 0.7) - turn).dbamp)
+}).add;
+
 // The last step before the speakers. SuperDirt has a limiter on every channel
 // that delays all sound by 20 ms, and nothing for their sum. This one is for
 // the sum, and delays it by 3 ms.
 SynthDef(\slop2Master, { |open = 1|
-	ReplaceOut.ar(0, Limiter.ar(In.ar(0, dirt.numChannels), 0.98, 0.0015) * VarLag.kr(open, fade))
+	var all = In.ar(0, dirt.numChannels);
+	Out.kr(15613, Amplitude.kr(all, 0, 0.4).reduce(\max));
+	ReplaceOut.ar(0, Limiter.ar(all, 0.98, 0.0015) * VarLag.kr(open, fade))
 }).add;
 dirt.orbits.do(_.set(\limitertype, 0));
 if(thisThread.isKindOf(Routine)) { server.sync };
 Synth(\slop2Knobs, nil, RootNode(server), \addToHead);
+server.sendMsg("/s_new", \slop2Global, 999, 1, 0);
+server.sendMsg("/n_run", 999, 0);
 master = Synth(\slop2Master, nil, RootNode(server), \addToTail);
 apart.value;
 )

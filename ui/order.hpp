@@ -53,6 +53,39 @@ inline std::vector<SoundText> soundTexts(const std::vector<Text>& lines, int fir
     return all;
 }
 
+// ---- which part makes the others dip
+
+// The line of a part with "sidechain" and what follows, or -1. Also one that is switched off, if asked.
+inline int sidechainLine(const std::vector<Text>& part, bool leads, bool alsoOff = false) {
+    for (size_t i = 1; i < part.size(); i++) {
+        std::string l = plain(part[i]);
+        size_t from = l.find_first_not_of(' ');
+        if (from == std::string::npos) continue;
+        if (l[from] == '#') { if (!alsoOff) continue; from = std::min(l.find_first_not_of("# ", from), l.size()); }
+        else l.resize(Compiler::comment(l));
+        if (l.compare(from, 10, "sidechain ") != 0) continue;
+        if ((l.find("control", from) != std::string::npos) == leads) return int(i);
+    }
+    return -1;
+}
+
+inline std::vector<Text> withoutSidechain(std::vector<Text> part, bool leads) {
+    for (int i; (i = sidechainLine(part, leads)) >= 0;) {
+        const size_t indent = part[size_t(i)].find_first_not_of(U' ');
+        size_t end = size_t(i) + 1;
+        while (end < part.size() && !blank(part[end]) && part[end].find_first_not_of(U' ') > indent) end++;
+        part.erase(part.begin() + i, part.begin() + long(end));
+    }
+    return part;
+}
+
+inline std::vector<Text> withSidechain(std::vector<Text> part, const Text& value) {
+    size_t indent = 2;
+    for (size_t i = part.size(); i-- > 1;) if (!blank(part[i])) indent = part[i].find_first_not_of(U' ');
+    part.push_back(Text(indent, U' ') + U"sidechain " + value);
+    return part;
+}
+
 // ---- the parts of a scene
 
 struct ScenePart {

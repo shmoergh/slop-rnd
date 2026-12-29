@@ -109,6 +109,24 @@ private:
 
 inline Knobs knobs;
 
+// What "global" does to everything together. A setting is a number, or one use of a knob.
+struct Global {
+    struct Setting { double number = 0; int live = -1; double value() const { return live < 0 ? number : knobs.value(live); } };
+    // In the order of the buses that bench/transport.scd reads, from 15640 on.
+    enum Word { COMPRESS, ATTACK, RELEASE, LOW, MID, HIGH, COUNT };
+    static constexpr const char* WORDS[] = {"compress", "attack", "release", "low", "mid", "high"};
+    static constexpr int FIRST_BUS = 15640, NODE = 999;
+
+    std::array<Setting, COUNT> all{Setting{0}, Setting{.02}, Setting{.2}, Setting{0}, Setting{0}, Setting{0}};
+    bool present = false;                      // the code has one
+
+    // Something is to be done, or a knob could do it at any moment.
+    bool busy() const {
+        for (Word w : {COMPRESS, LOW, MID, HIGH}) if (all[w].live >= 0 || all[w].number != 0) return true;
+        return false;
+    }
+};
+
 // "knob 1 200 to 4000 at 900" somewhere in a line of code.
 struct KnobText {
     int knob = 0;

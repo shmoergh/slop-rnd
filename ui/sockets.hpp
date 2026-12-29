@@ -46,6 +46,14 @@ static const std::vector<Knob> KNOBS = {
     {U"delay", {U"delay"}, 0, 0.9, 0, false},
 };
 
+// What the view of everything together turns, in "global".
+static const std::vector<Knob> GLOBALS = {
+    {U"compress", {U"compress"}, 0, 1, 0, false},
+    {U"low", {U"low"}, -12, 12, 0, false},
+    {U"mid", {U"mid"}, -12, 12, 0, false},
+    {U"high", {U"high"}, -12, 12, 0, false},
+};
+
 // A setting that a knob can take over.
 struct Socket {
     int line = 0;
@@ -67,7 +75,7 @@ inline Range usualRange(const std::string& word, double value) {
     Range r{0, 1};
     auto known = OF_CHANGES.find(word);
     const Knob* knob = nullptr;
-    for (const Knob& k : KNOBS) if (std::find(k.names.begin(), k.names.end(), decode(word)) != k.names.end()) knob = &k;
+    for (auto* all : {&KNOBS, &GLOBALS}) for (const Knob& k : *all) if (std::find(k.names.begin(), k.names.end(), decode(word)) != k.names.end()) knob = &k;
     if (known != OF_CHANGES.end()) r = known->second;
     else if (knob) r = {knob->low, knob->high};
     else {
@@ -86,8 +94,9 @@ inline bool findSocket(const std::vector<std::string>& block, size_t n, Socket& 
     if (n == 0 || n >= block.size()) return false;
     const bool synth = block[0].compare(0, 6, "synth ") == 0;
     const bool scene = block[0].compare(0, 6, "scene ") == 0 && Compiler::partName(block[0]).empty();
-    if (!synth && !scene && Compiler::partName(block[0]).empty()) return false;
     auto cut = [&](size_t i) { return block[i].substr(0, Compiler::comment(block[i])); };
+    const bool global = cut(0).substr(0, cut(0).find(' ')) == "global";
+    if (!synth && !scene && !global && Compiler::partName(block[0]).empty()) return false;
     if (scene) {                               // only what is under a part, not the parts
         size_t parts = std::string::npos;
         for (size_t i = 1; i < block.size() && parts == std::string::npos; i++) parts = cut(i).find_first_not_of(' ');
@@ -136,7 +145,7 @@ inline bool findSocket(const std::vector<std::string>& block, size_t n, Socket& 
 
     static const std::set<std::string> NEVER = {"orbit", "channel", "cut", "lock", "loop", "nudge", "n", "slice", "mask", "euclid", "rhythm"};
     const auto control = CONTROLS.find(word);
-    const bool sets = control != CONTROLS.end() && control->second.number;
+    const bool sets = global ? std::find(std::begin(Global::WORDS), std::end(Global::WORDS), word) != std::end(Global::WORDS) : control != CONTROLS.end() && control->second.number;
     if (empty || NEVER.count(word) || !(sets || CHANGES.count(word) || BLOCKS.count(word))) return false;
     const bool factor = sets && (l[s.at] == '*' || l[s.at] == '+') && s.at + 1 < l.size() && l[s.at + 1] == ' ';
     const char by = l[s.at];
@@ -150,7 +159,7 @@ inline bool findSocket(const std::vector<std::string>& block, size_t n, Socket& 
         s.range = factor && by == '*' ? Range{std::min(0.0, a.number), std::max(2.0, a.number)} : usualRange(word, a.number);
         return true;
     }
-    if (!sets || factor) return false;
+    if (!sets || factor || global || (word == "sidechain" && !a.numeric && a.word == "control")) return false;
     // A pattern stays as it is, and the knob turns all of it up and down.
     const std::string& name = control->second.name;
     s.below = true;

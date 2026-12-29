@@ -566,6 +566,60 @@ static void testKeys() {
     same(play("key: bd", "s"), "0-1:bd", "a part called key plays");
 }
 
+// ---------------------------------------------------------------- Loudness
+
+static void testLoudness() {
+    auto sent = [](const std::vector<std::string>& code) {
+        budget = 10000;
+        std::string s;
+        const Events events = Compiler::compile(code).pattern({0, 1});
+        for (auto& c : events[0].controls)
+            if (c.first.find("comp") == 0 || c.first.find("side") == 0) s += c.first + " " + writeNumber(c.second.number) + ", ";
+        return s;
+    };
+    auto wrong = [](const std::vector<std::string>& code) { try { Compiler::compile(code); } catch (const Mistake& m) { return std::to_string(m.line) + ": " + m.text; } return std::string(); };
+    same(sent({"kick: bd", "  sidechain control"}), "sidekey 1, ", "the part that leads");
+    same(sent({"kick: bd", "  sidechain control", "    release .3", "  gain .8"}), "sidekey 1, siderelease .3, ", "how long the others dip");
+    same(sent({"bass: x", "  compress .3", "    attack .02", "    release .1", "  sidechain .5"}), "compattack .02, comprelease .1, compress .3, sidechain .5, ", "a part with both");
+    same(sent({"bass: x*4", "  sidechain <.5 1>"}), "sidechain .5, ", "and with a pattern");
+    same(sent({"bass: x", "  compress .4", "  every 1: compress * .5"}), "compress .2, ", "less of it");
+    same(sent({"bass: x", "  every 1", "    sidechain .7"}), "sidechain .7, ", "inside something else");
+    same(wrong({"x: bd", "  sidechain contrl"}), "1: sidechain needs a number, like .5, or the word control, not contrl", "not a word it knows");
+    same(wrong({"x: bd", "  sidechain .5", "    release .2"}), "2: release goes under sidechain control. It says how long all the others dip", "release of a part that dips");
+    same(wrong({"x: bd", "  compress .5", "    room .2"}), "2: compress can have attack and release under it, not room", "something else under it");
+    same(wrong({"x: bd", "  sidechain"}), "1: sidechain needs a value after it", "nothing after it");
+    same(wrong({"x: bd", "  gain .5", "    release .2"}), "2: gain can't have lines under it", "others still can't");
+
+    budget = 0;                                // as before anything was played
+    const Global g = Compiler::compile({"global  # all of it", "  compress .4", "    release .3", "", "  low 2", "  high -1.5"}).global;
+    std::string all;
+    for (const Global::Setting& s : g.all) all += writeNumber(s.value()) + " ";
+    same(all + (g.present && g.busy() ? "busy" : ""), ".4 .02 .3 2 0 -1.5 busy", "global");
+    same(Compiler::compile({"global"}).global.busy() ? "busy" : "rests", "rests", "an empty one rests");
+    knobs.put(2, .5);
+    const Global k = Compiler::compile({"global", "  low knob 2 -12 to 12 at 0"}).global;
+    knobs.put(2, .75);
+    between(k.all[Global::LOW].value(), 6, 6, "a knob in it");
+    same(Compiler::partName("global"), "", "it is not a part");
+    same(wrong({"global", "  room .2"}), "1: global can have compress, low, mid and high under it, not room", "what it can't have");
+    same(wrong({"global", "  release .2"}), "1: release goes under compress, further in", "release alone");
+    same(wrong({"global", "  low <1 2>"}), "1: low needs one number here, or a knob, like: low knob 1 -12 to 12", "one number only");
+    same(wrong({"global", "  low sine 1 2"}).substr(0, 3), "1: ", "and nothing that moves");
+    same(wrong({"global", "  low 40"}), "1: low is in dB, from -24 to 24", "too much");
+    same(wrong({"global", "  low 2", "    attack 1"}), "2: this line should start under the one above it", "a detail of nothing");
+
+    Socket s;
+    same(findSocket({"global", "  mid 2"}, 1, s) ? writeNumber(s.range.low) + " " + writeNumber(s.range.high) : "no", "-12 12", "a knob for the equalizer");
+    same(findSocket({"kick: bd", "  sidechain control"}, 1, s) ? "yes" : "no", "no", "but none for a word");
+    same(findSocket({"kick: bd", "  sidechain .5"}, 1, s) ? writeNumber(s.range.high) : "no", "1", "one for how far");
+
+    const std::vector<Text> part = {U"bass", U"    notes 0", U"    sidechain control", U"        release .2", U"    gain .8", U"    # sidechain .5"};
+    std::string rest;
+    for (const Text& l : withSidechain(withoutSidechain(part, true), U".5")) rest += encode(l) + "/";
+    same(rest, "bass/    notes 0/    gain .8/    # sidechain .5/    sidechain .5/", "another part leads");
+    same(std::to_string(sidechainLine(part, true)) + " " + std::to_string(sidechainLine(part, false)) + " " + std::to_string(sidechainLine(part, false, true)), "2 -1 5", "where it is written");
+}
+
 // ---------------------------------------------------------------- The library
 
 static std::string joinedCode(const std::vector<Text>& all) {
@@ -922,6 +976,7 @@ int main() {
     testSockets();
     testKeys();
     testScenes();
+    testLoudness();
     testLibrary();
     // Rhythms
     rhythm("bd", "0-1:bd");

@@ -102,6 +102,7 @@ inline void App::evaluate(const Text& t, bool quietly) {
             return;
         }
         if (p.tempo > 0) player.tempo(p.tempo);
+        if (p.global.present) player.global(p.global);
         if (p.scene) {
             if (!quietly) startScene(t, p);
             else if (p.scene->name == scene) { player.sceneChanges(changesOf(*p.scene)); known[nameOf(t)] = t; }
@@ -205,7 +206,7 @@ inline void App::begin() {
     }
     Block b;                              // the tempo and the synths count from the start
     for (int i = 0; i < int(lines.size()); i++)
-        if ((lines[i].compare(0, 5, U"tempo") == 0 || lines[i].compare(0, 6, U"synth ") == 0) && blockAt(i, b) && partOf(blockText(b)).empty())
+        if ((lines[i].compare(0, 5, U"tempo") == 0 || lines[i].compare(0, 6, U"synth ") == 0 || lines[i].compare(0, 6, U"global") == 0) && blockAt(i, b) && partOf(blockText(b)).empty())
             evaluate(blockText(b));
     for (const Text& t : blocks) evaluate(t);
     std::ofstream("/tmp/slop2-ready") << "ready\n";
@@ -227,7 +228,10 @@ inline void App::runBlock(int at) {
 // The same by hand, which can be seen.
 inline void App::launch(int at) {
     Block b;
+    const string part = blockAt(at, b) ? partOf(blockText(b)) : "";
+    const Text before = known.count(part) ? known[part] : Text();
     runBlock(at);
+    if (!part.empty() && blockAt(at, b) && !messages.count(blockText(b))) noticeLead(part, before);
     if (blockAt(at, b) && !messages.count(blockText(b))) beam = {blockText(b), now()};
 }
 
@@ -294,7 +298,7 @@ inline string App::nameOf(const Text& block) {
     string word, second;
     in >> word >> second;
     if (word == "scene") second = sceneOf(block.substr(0, block.find(U'\n')));
-    return word == "tempo" || word == "scale" ? word : word + " " + second;
+    return word == "tempo" || word == "scale" || word == "global" ? word : word + " " + second;
 }
 
 // Call before a change, and now and then: remembers what has played long enough.
@@ -302,7 +306,7 @@ inline void App::settle() {
     if (playing.empty() || player.state() != Player::PLAYING || player.bar() - since < 8) return;
     safe = {known, playing, player.tempo(), scene};
     for (auto it = safe.code.begin(); it != safe.code.end();)          // only what sounds, and what it needs
-        it = it->first == "tempo" || it->first == "scale" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
+        it = it->first == "tempo" || it->first == "scale" || it->first == "global" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
 }
 
 inline void App::replaceBlock(const Block& b, const Text& t) {
@@ -439,6 +443,11 @@ inline void App::everySecond() {
     if (noteOpen || (changed && now() - changed > 1)) save();
     settle();
     openDevices();
+    // Without a "global" in the code there is none, however it went
+    if (known.count("global") && std::none_of(lines.begin(), lines.end(), [](const Text& l) { return nameOf(l) == "global"; })) {
+        known.erase("global");
+        player.global({});
+    }
     if (started) player.turned();             // in case the sound engine has started again
     sockaddr_in to{};
     to.sin_family = AF_INET;

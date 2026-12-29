@@ -9,7 +9,11 @@
 // A knob goes back with the code it is in.
 inline void App::undo(bool again) {
     if (trial) { if (!again) dropTrial(); return; }        // what is only being tried goes first
-    if (again ? Editor::redo() : Editor::undo()) takePlaces();
+    if (!(again ? Editor::redo() : Editor::undo())) return;
+    takePlaces();
+    Block b;                                  // what the dials did is heard at once, so taking it back is too
+    auto it = known.find("global");
+    if (it != known.end() && it->second == dialed && globalBlock(b)) evaluate(dialed = blockText(b), true);
 }
 
 // Nobody has to wait for an animation: any key or touch ends it.
@@ -264,7 +268,9 @@ inline void App::fingerFrame() {
         if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= PANEL_TABS - 6) {
             finger.ours = false;
             if (column < PANEL_TABS - 1) { showPanel(!panelOn()); return; }
-            view = column < PANEL_TABS + 6 ? PART : column < PANEL_TABS + 14 ? KNOBS_VIEW : column < PANEL_TABS + 21 ? KEYS_VIEW : SCENES_VIEW;
+            int tab = 0;
+            while (tab < 4 && column >= panelTab(tab + 1) - 1) tab++;
+            view = Panel(tab);
             showPanel(true);
             return;
         }
@@ -281,6 +287,7 @@ inline void App::fingerFrame() {
             tapPad(finger.x, finger.y);
             return;
         }
+        if (!panel && row > knobTop() && globalShown()) { touchGlobal(row, column); return; }
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
             heldKnob = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + 1;
             dragAmount = knobs.at(heldKnob);
@@ -311,7 +318,8 @@ inline void App::fingerFrame() {
                 turnKnob(heldKnob, dragAmount + (finger.x - finger.x0) / 400.0);
             return;
         }
-        if (dragKnob >= 0) turn(dragKnob, dragAmount + (finger.x - finger.x0) / 400.0);
+        if (dragKnob >= int(KNOBS.size())) turnGlobal(dragKnob - int(KNOBS.size()), dragAmount + (finger.x - finger.x0) / 400.0);
+        else if (dragKnob >= 0) turn(dragKnob, dragAmount + (finger.x - finger.x0) / 400.0);
         else if ((finger.y0 - screen.oy) / screen.ch < codeBottom()) {
             scroll = std::max(0, fingerScroll + (finger.y0 - finger.y) / screen.ch);
             follow = false;
@@ -340,7 +348,7 @@ inline void App::fingerFrame() {
             return;
         }
         Block b;
-        if (!finger.moved && row >= knobTop() && here(b) && !synthOf(lines[b.first]).empty()) wantSound = true;
+        if (!finger.moved && dragKnob < 0 && row >= knobTop() && here(b) && !synthOf(lines[b.first]).empty()) wantSound = true;
         else if (!finger.moved && dragKnob < 0) tap(row, column);
         dragKnob = -1;
     }

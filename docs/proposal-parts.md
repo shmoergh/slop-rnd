@@ -111,6 +111,8 @@ They rewrite the code, so you see what happened, and undo brings it back.
 
 ## 4. Global
 
+**Built on 2026-12-29.**
+
 A fifth view under the code, next to `scenes`, and a block in the code:
 
 ```
@@ -128,6 +130,8 @@ global
   clipped. The scope has to measure before it, or it would never show anything.
 
 ## 5. Compressor and sidechain in parts
+
+**Built on 2026-12-29.** You choose the part that leads in the view `global`, or write it.
 
 ```
 kick: 909*4

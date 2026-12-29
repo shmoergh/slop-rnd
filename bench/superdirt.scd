@@ -35,6 +35,7 @@ s.doWhenBooted {
 	stage.("samples loaded");
 	~dirt.start(57120, 0 ! 12);
 	(here +/+ "synths.scd").load;
+	(here +/+ "dynamics.scd").load;
 	(here +/+ "transport.scd").load;
 	(here +/+ "meters.scd").load;
 	stage.("ready");

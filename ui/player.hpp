@@ -39,6 +39,7 @@ struct Arrival {
     std::map<int, double> knobs;
     std::map<std::string, Change> scene;       // what the scene it is in does to its parts
     double tempo = 0;                          // 0: as it is
+    Global global;
     bool fromStart = false;                    // from its first bar, or on with the count
 };
 
@@ -256,6 +257,14 @@ public:
     void turned(int knob = 0) const {
         std::lock_guard<std::mutex> hold(busLock);
         tell(knobs.of(knob));
+        tellGlobal();
+    }
+
+    // What is done to everything together, from now on.
+    void global(const Global& g) {
+        std::lock_guard<std::mutex> hold(busLock);
+        together = g;
+        tellGlobal();
     }
 
     // Makes a synth known. The sound engine only builds it when it is new to it.
@@ -428,6 +437,11 @@ private:
         for (auto& p : coming->patches) patches[p.first] = p.second;
         for (auto& k : coming->all.knobs) knobs.put(k.first, k.second);
         if (coming->all.tempo > 0) speed = coming->all.tempo / 240;
+        {
+            std::lock_guard<std::mutex> hold(busLock);
+            together = coming->all.global;
+            tellGlobal();
+        }
         holds.clear();
         coming.reset();
     }
@@ -586,6 +600,23 @@ private:
         text(message, types);
         message += values;
         sendto(out, message.data(), message.size(), 0, reinterpret_cast<const sockaddr*>(&engine), sizeof engine);
+    }
+
+    Global together;                           // under busLock
+
+    // Its settings, and whether its node runs at all, see bench/transport.scd.
+    void tellGlobal() const {
+        std::string message, order;
+        text(message, "/c_setn");
+        text(message, "," + std::string(2 + Global::COUNT, 'f').replace(0, 2, "ii"));
+        word(message, uint32_t(Global::FIRST_BUS));
+        word(message, uint32_t(Global::COUNT));
+        for (const Global::Setting& s : together.all) word(message, bits(s.value()));
+        text(order, "/n_run");
+        text(order, ",ii");
+        word(order, uint32_t(Global::NODE));
+        word(order, together.busy());
+        for (const std::string& m : {message, order}) sendto(out, m.data(), m.size(), 0, reinterpret_cast<const sockaddr*>(&engine), sizeof engine);
     }
 
     // SuperDirt wants a moment as seconds since 1900.
