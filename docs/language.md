@@ -148,6 +148,8 @@ bass
 - The volume knob of a keyboard works as well: it turns one knob at a time, the one
   with a line under its number. Press it for the next knob that has a job, or tap
   that knob on the screen. Quick turns go further, and with Shift the steps are small.
+  If it changes the keyboard's lights instead, look for a way to switch it over, such
+  as holding it down for some seconds.
 - `200 to 4000` is how far it goes. Without it, from 0 to 1. Ends that are far apart
   go by ratio, as ears do.
 - Where it was left is written behind it: `lpf knob 1 200 to 4000 at 900`. Change

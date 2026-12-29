@@ -36,7 +36,9 @@ fi
 socket=/dev/shm/jack_default_$(id -u)_0
 rm -f "$socket"
 # Claiming the card over D-Bus fails without a login session, as at boot.
-tmux new-session -d -s jack "JACK_NO_AUDIO_RESERVATION=1 jackd -R -P 80 $driver > $HOME/logs/jack.log 2>&1"
+# Each line gets the time, to see what else was going on at a dropout (XRun).
+tmux new-session -d -s jack "JACK_NO_AUDIO_RESERVATION=1 jackd -R -P 80 $driver 2>&1 |
+  while IFS= read -r line; do printf '%(%F %T)T %s\n' -1 \"\$line\"; done > $HOME/logs/jack.log"
 for _ in $(seq 250); do
   [[ -S $socket ]] && break
   sleep 0.02
