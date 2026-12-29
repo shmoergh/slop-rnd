@@ -321,7 +321,7 @@ inline void App::fingerFrame() {
         if (dragKnob == DIP) turnDip(dragAmount + (finger.x - finger.x0) / 400.0);
         else if (dragKnob >= int(KNOBS.size())) turnGlobal(dragKnob - int(KNOBS.size()), dragAmount + (finger.x - finger.x0) / 400.0);
         else if (dragKnob >= 0) turn(dragKnob, dragAmount + (finger.x - finger.x0) / 400.0);
-        else if ((finger.y0 - screen.oy) / screen.ch < codeBottom()) {
+        else if ((finger.y0 - screen.oy) / screen.ch <= codeBottom()) {
             scroll = std::max(0, fingerScroll + (finger.y0 - finger.y) / screen.ch);
             follow = false;
         }
@@ -497,6 +497,20 @@ inline void App::runKnob() {
 
 // ---- drawing
 
+// The line between the code and what is under it. A message stands on it for a while.
+inline void App::closeCode() {
+    auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
+    auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
+    const int y = closingLine();
+    if (!panel) {
+        fill(0, y, 2 * screen.ox + screen.cols * screen.cw, screen.oy + (codeBottom() + 1) * screen.ch - y, BACK);
+        fill(0, y, 2 * screen.ox + screen.cols * screen.cw, 2, PALETTE[DIM]);
+    }
+    if (now() >= hintUntil) return;
+    const string says = upper(plain(hint)).substr(0, 92);
+    plate(fill, small, screen.ox + LEFT * screen.cw, y - 8, says, PALETTE[AMBER]);
+}
+
 inline void App::arrange() {
     layout.clear();
     line = std::clamp(line, 0, int(lines.size()) - 1);
@@ -584,8 +598,11 @@ inline void App::draw() {
     const Player::State state = player.state();
     Block current{-1, -1};
     bool inBlock = here(current);
-    for (int r = 0; r < height && r + scroll < int(layout.size()); r++) {
-        const Visual& v = layout[r + scroll];
+    for (int r = 0; r < height + !panel && r + scroll < int(layout.size()); r++) {
+        int i = r + scroll;
+        // The one that is cut in half is never an empty one while there is more
+        if (r == height) while (i + 1 < int(layout.size()) && blank(lines[size_t(layout[size_t(i)].line)])) i++;
+        const Visual& v = layout[size_t(i)];
         int row = TOP + r;
         Block b;
         string part;
@@ -624,12 +641,12 @@ inline void App::draw() {
 
     if (panel) drawPanel();
     else drawKnobs(inBlock ? &current : nullptr);
-    if (now() < hintUntil) screen.text(LEFT, knobTop() - 1, hint, AMBER);
     drawButtons(inBlock ? partOf(blockText(current)) : "");
     drawUnits();
     drawAround(inBlock ? &current : nullptr);
     drawTips(cursorRow);
     drawSquares();
+    closeCode();
     drawGrip();
     sweep();
     screen.flush(false);

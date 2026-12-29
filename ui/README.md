@@ -53,6 +53,9 @@ letters. The bright ones are of the scene that plays.
 is how the line `synth bass` looks until the cursor is on it. One that several parts
 play is under the first and names them all. `NOT USED` is one that no part plays.
 
+A line across the screen closes the code. Half a line of code shows above it when there
+is more to scroll to. Messages stand on that line for a few seconds.
+
 The line above the panel is the sound that comes out. In a pause it is striped on
 every page, and says for how long.
 

@@ -17,7 +17,7 @@ inline void App::sweep() {
     if (t > SWEEP + 0.4) intro = false;
     screen.scan = -1;
     if (!intro) return;
-    int bottom = knobTop() - 1, y = int(part(t, 0, SWEEP) * bottom * screen.ch);
+    int bottom = panel ? knobTop() - 1 : knobTop(), y = int(part(t, 0, SWEEP) * bottom * screen.ch);
     if (t < SWEEP) screen.scan = y;
     for (int row = 0; row < screen.rows; row++) {
         if (row >= bottom) break;

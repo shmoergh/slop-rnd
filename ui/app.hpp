@@ -205,7 +205,11 @@ private:
     // The panel under the code can be put away. What stays of it is the line with its names.
     bool panelOn() const { auto it = settings.find("panel"); return page != CODE_PAGE || panel || it == settings.end() || it->second != "off"; }
     int knobTop() const { return panelOn() ? screen.rows - 11 : buttonTop() - 1; }
-    int codeBottom() const { return knobTop() - (panelOn() ? 2 : 1); }
+    // Whole lines of code go up to here. Half of the next one still shows, above
+    // the line that closes the page, so that it is seen to go on.
+    int codeBottom() const { return knobTop() - (panel && panelOn() ? 2 : 1); }
+    int closingLine() const { return screen.oy + codeBottom() * screen.ch + screen.ch / 2 + 1; }
+    void closeCode();
     void showPanel(bool on);
     int buttonTop() const { return screen.rows - 3; }
     int codeWidth() const { return screen.cols - CODE - 4; }      // up to the squares
