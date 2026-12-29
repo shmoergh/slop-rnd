@@ -646,8 +646,12 @@ private:
         return keys;
     }
 
+    mutable int leading = 0;
+
     void send(const Event& e, double at, double length, double rate, int orbit, const Patches& known, std::vector<Hit>& hit) const {
         Controls controls = e.controls;
+        // Every note has another number here, and that is what starts the dip, see bench/dynamics.scd
+        if (auto lead = controls.find("sidekey"); lead != controls.end()) lead->second = Atom(1 + leading++ % 1000);
         auto sound = controls.find("s");
         auto patch = sound == controls.end() || controls.count("raw") ? known.end() : known.find(sound->second.word);
         if (patch != known.end()) {

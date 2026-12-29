@@ -313,6 +313,10 @@ private:
 
     bool globalShown() const;
     bool globalBlock(Block& b) const;
+    static constexpr int DIP = 100;           // the dial for how long the dip is, next to those of GLOBALS
+    struct Dip { Shape::Unit unit; int control = -1; Setting set; };
+    bool dipLine(Dip& d) const;
+    void turnDip(double amount);
     void turnGlobal(int k, double amount);
     void lead(const string& part);
     void noticeLead(const string& part, const Text& before);

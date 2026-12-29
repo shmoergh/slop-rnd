@@ -318,7 +318,8 @@ inline void App::fingerFrame() {
                 turnKnob(heldKnob, dragAmount + (finger.x - finger.x0) / 400.0);
             return;
         }
-        if (dragKnob >= int(KNOBS.size())) turnGlobal(dragKnob - int(KNOBS.size()), dragAmount + (finger.x - finger.x0) / 400.0);
+        if (dragKnob == DIP) turnDip(dragAmount + (finger.x - finger.x0) / 400.0);
+        else if (dragKnob >= int(KNOBS.size())) turnGlobal(dragKnob - int(KNOBS.size()), dragAmount + (finger.x - finger.x0) / 400.0);
         else if (dragKnob >= 0) turn(dragKnob, dragAmount + (finger.x - finger.x0) / 400.0);
         else if ((finger.y0 - screen.oy) / screen.ch < codeBottom()) {
             scroll = std::max(0, fingerScroll + (finger.y0 - finger.y) / screen.ch);

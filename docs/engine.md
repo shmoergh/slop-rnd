@@ -65,8 +65,8 @@ as SuperDirt's `amp`, because its `gain` can't move during a note.
 
 A note can have `compress`, `compattack`, `comprelease` and `sidechain`, or `sidekey` and
 `siderelease` when its part leads. Every channel has two effects for these, which sleep
-until a note asks for them. The one of the part that leads writes how far to dip on bus
-15615, and the others turn themselves down by it. That is all they share.
+until a note asks for them. `sidekey` is another number at
+every note, which starts a dip `siderelease` seconds long. It is written on bus 15615, and the others turn themselves down by it. That is all they share.
 
 `slop2Global` is node 999: the equalizer and the compressor for everything. It rests
 unless the code asks for it.

@@ -153,8 +153,9 @@ bass
 
 - `compress .3` evens out how loud a part is, from 0 to 1. `attack` and `release` under
   it say in seconds how fast it takes hold and lets go: `.01` and `.15` without them.
-- `sidechain control` makes the others dip when this part plays, and `release` under it
-  how long they take to come back. Only one part can do it: run a second one, and the
+- `sidechain control` makes the others dip at every note of this part, however loud it is.
+  `release` under it is how long the dip lasts, in seconds: `.25` without it. They stay
+  down for the first quarter of that and come back in the rest. Only one part can do it: run a second one, and the
   first one loses its line.
 - `sidechain .5` is how far this part dips, from 0 to 1. The first time a part gets
   `sidechain control`, every other part with `notes` or `chords` gets this line. Change it

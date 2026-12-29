@@ -7,12 +7,15 @@
 var dirt = ~dirt, server = dirt.server, channels = dirt.numChannels, dip = 15615;
 var orElse = { |value, usual| Select.kr(value > 0, [usual, value]) };       // without a value there comes a 0
 
-// The one listener: follows a part that has "sidechain control" and writes down
-// a single number for all the others.
+// The part that has "sidechain control" writes down a single number for all the
+// others. "sidekey" is another number at every note, and that starts the dip: at
+// once, however loud the note is, and exactly as long as "release" says. It stays
+// down for the first quarter, and comes back in the rest.
 SynthDef("slop2_control" ++ channels, { |dryBus, effectBus, gate = 1, sidekey = 0, siderelease = 0|
 	var sound = (In.ar(dryBus, channels) + In.ar(effectBus, channels)).sum * 0.5;
-	var loud = Amplitude.kr(sound, 0.001, orElse.(siderelease, 0.15).clip(0.01, 4));
-	Out.kr(dip, (loud * 8).min(1) * (sidekey > 0));
+	var long = orElse.(siderelease, 0.25).clip(0.02, 3.5);
+	var shape = Env([0, 1, 1, 0], [0.003, long * 0.25, long * 0.75 - 0.003], [\lin, \lin, \sin]);
+	Out.kr(dip, EnvGen.kr(shape, (Changed.kr(sidekey) + Impulse.kr(0)) * (sidekey > 0)));
 	DirtPause.ar(sound, graceTime: 4);
 	EnvGen.kr(Env.asr, gate, doneAction: 2)
 }, [\ir, \ir]).add;

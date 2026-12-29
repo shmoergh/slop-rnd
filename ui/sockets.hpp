@@ -54,6 +54,9 @@ static const std::vector<Knob> GLOBALS = {
     {U"high", {U"high"}, -12, 12, 0, false},
 };
 
+// How long the others dip, in seconds. It is "release" under "sidechain control".
+static const Knob DIP_LENGTH = {U"release", {U"release"}, .05, 1, .25, true};
+
 // A setting that a knob can take over.
 struct Socket {
     int line = 0;

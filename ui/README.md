@@ -118,6 +118,7 @@ instead, hold it down for some seconds.
 | Tap a pad under `scenes` | That [scene](../docs/language.md#scenes) starts at the next bar |
 | Slide `compress`, `low`, `mid` or `high` under `global` | Changes [everything together](../docs/language.md#everything-together), and writes it into the code |
 | Tap a part under `global` | The others dip when it plays. Again: no more |
+| Slide `release` under `global` | How long the dip is |
 | Tap the loudness under `global` | Puts out `TOO LOUD`, which stays lit until then |
 
 The `sound` page shows a synth as a schematic. It opens the one at the cursor or

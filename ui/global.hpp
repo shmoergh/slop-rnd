@@ -53,6 +53,66 @@ inline void App::turnGlobal(int k, double amount) {
     if (globalBlock(b) && started) evaluate(dialed = blockText(b), true);
 }
 
+// ---- how long the dip is
+
+// Where that is written: the part that leads, and "release" under its line.
+inline bool App::dipLine(Dip& d) const {
+    for (const Shape::Unit* u : shape().all(Shape::PART)) {
+        const std::vector<Text> code = codeOf(*u);
+        const int at = sidechainLine(code, true);
+        if (at < 0) continue;
+        d.unit = *u;
+        d.control = at;
+        const size_t indent = code[size_t(at)].find_first_not_of(U' ');
+        for (size_t i = size_t(at) + 1; i < code.size() && !blank(code[i]) && code[i].find_first_not_of(U' ') > indent; i++) {
+            string l = plain(code[i]);
+            l.resize(Compiler::comment(l));
+            const size_t from = l.find_first_not_of(' ');
+            if (from == string::npos || l.compare(from, 8, "release ") != 0) continue;
+            const size_t a = l.find_first_not_of(' ', from + 8), b = l.find_last_not_of(' ') + 1;
+            if (a == string::npos) continue;
+            d.set.present = true;
+            d.set.line = u->first + int(i);
+            d.set.from = int(a);
+            d.set.to = int(b);
+            char* end = nullptr;
+            const string value = l.substr(a, b - a);
+            d.set.value = strtod(value.c_str(), &end);
+            d.set.number = !*end;
+            break;
+        }
+        return true;
+    }
+    return false;
+}
+
+inline void App::turnDip(double amount) {
+    Dip d;
+    if (!dipLine(d)) return;
+    const double v = std::round(DIP_LENGTH.toValue(std::clamp(amount, 0.0, 1.0)) * 100) / 100;
+    if (d.set.present && !d.set.number) {
+        KnobText t;
+        if (findKnob(plain(lines[size_t(d.set.line)]), t) && t.wrong.empty()) turnKnob(t.knob, t.range.place(v));
+        return;
+    }
+    const Text value = decode(writeNumber(v)), before = blockText({d.unit.first, d.unit.last});
+    int last = d.unit.last;
+    if (d.set.present) {
+        Text& l = lines[size_t(d.set.line)];
+        if (l.substr(size_t(d.set.from), size_t(d.set.to - d.set.from)) == value) return;
+        l.replace(size_t(d.set.from), size_t(d.set.to - d.set.from), value);
+        if (line == d.set.line && col > d.set.from) col = d.set.from + int(value.size());
+    } else {
+        const int at = d.unit.first + d.control;
+        const size_t indent = lines[size_t(at)].find_first_not_of(U' ');
+        lines.insert(lines.begin() + at + 1, Text(indent + 2, U' ') + U"release " + value);
+        if (line > at) line++;
+        last++;
+    }
+    changed = now();
+    follows(before, blockText({d.unit.first, last}));
+}
+
 // ---- who makes the others dip
 
 // This part from now on, and no other. A second time: nobody. Parts with notes
@@ -118,7 +178,7 @@ inline void App::noticeLead(const string& part, const Text& before) {
 // The names of the parts, right of the picture.
 inline std::vector<App::Lead> App::leads() const {
     std::vector<Lead> all;
-    const int left = screen.ox + (LEFT + 29) * screen.cw, right = screen.ox + (screen.cols - LEFT) * screen.cw, top = screen.oy + (knobTop() + 5) * screen.ch + 18;
+    const int left = screen.ox + (LEFT + 33) * screen.cw, right = screen.ox + (screen.cols - LEFT) * screen.cw, top = screen.oy + (knobTop() + 5) * screen.ch + 18;
     int x = left, y = top;
     for (const Shape::Unit* u : shape().all(Shape::PART)) {
         const int w = 8 * int(u->name.size()) + 14;
@@ -148,7 +208,21 @@ inline void App::touchGlobal(int row, int column) {
         return;
     }
     finger.ours = false;
-    if (column < LEFT + 28) { over = false; return; }
+    if (column < LEFT + 19) { over = false; return; }
+    if (column < LEFT + 32) {
+        Dip d;
+        if (!dipLine(d)) { say(U"tap the part first that makes the others dip"); return; }
+        double v = d.set.number ? d.set.value : DIP_LENGTH.preset;
+        KnobText t;
+        if (d.set.present && !d.set.number) {
+            if (!findKnob(plain(lines[size_t(d.set.line)]), t) || !t.wrong.empty()) return;
+            v = t.range.value(knobs.at(t.knob));
+        }
+        finger.ours = true;
+        dragKnob = DIP;
+        dragAmount = DIP_LENGTH.toAmount(v);
+        return;
+    }
     for (const Lead& l : leads())
         if (finger.x >= l.x - 3 && finger.x < l.x + l.w + 3 && finger.y >= l.y - 4 && finger.y < l.y + 32) { lead(l.part); return; }
 }
@@ -191,12 +265,12 @@ inline void App::drawGlobal() {
     }
 
     // The last bars from left to right, with a line at the most that fits
-    const int x = screen.ox + LEFT * screen.cw, y = screen.oy + (top + 5) * screen.ch + 14, w = int(loud.size()) * 3, h = 58;
+    const int x = screen.ox + LEFT * screen.cw, y = screen.oy + (top + 5) * screen.ch + 14, w = int(loud.size()) * 2, h = 58;
     auto high = [&](double v) { return int(std::clamp((20 * std::log10(std::max(v, 1e-4)) + 30) / 36, 0.0, 1.0) * h); };
     const int limit = high(1);
     for (int i = 0; i <= LOUD_BARS; i++) screen.box(x + i * w / LOUD_BARS, y, 1, h, i % LOUD_BARS ? FAINT : PALETTE[DIM]);
     for (size_t i = 0; i < loud.size(); i++) {
-        const int up = high(double(loud[i])), sx = x + int(i) * 3;
+        const int up = high(double(loud[i])), sx = x + int(i) * 2;
         if (up > 0) screen.box(sx, y + h - std::min(up, limit), 2, std::min(up, limit), PALETTE[int(i) == loudStep ? BRIGHT : AMBER]);
         if (up > limit) screen.box(sx, y + h - up, 2, up - limit, PALETTE[ORANGE]);
     }
@@ -207,10 +281,28 @@ inline void App::drawGlobal() {
     if (over) screen.box(lx, y - 18, 8 * int(lamp.size()) + 8, 17, PALETTE[ORANGE]);
     screen.small(lx + 4, y - 16, over ? lamp : "FITS", over ? BACK : PALETTE[DIM], over);
 
-    const int left = screen.ox + (LEFT + 29) * screen.cw;
+    // How long the dip is, or an empty place for it
+    {
+        const int c = LEFT + 20, r = top + 5;
+        Dip d;
+        const bool leads = dipLine(d);
+        double v = d.set.number ? d.set.value : DIP_LENGTH.preset;
+        KnobText t;
+        bool known = leads && (!d.set.present || d.set.number);
+        if (leads && !known && findKnob(plain(lines[size_t(d.set.line)]), t) && t.wrong.empty()) { v = t.range.value(knobs.at(t.knob)); known = true; }
+        screen.text(c, r, DIP_LENGTH.label, leads ? AMBER : DIM);
+        if (!known) drawNoDial(c, r);
+        else {
+            const Text value = decode(writeNumber(std::round(v * 100) / 100));
+            screen.text(c + BAR - int(value.size()), r, value, BRIGHT);
+            drawDial(c, r, DIP_LENGTH.toAmount(v), false, AMBER, "", "DIP, SECONDS", "");
+        }
+    }
+
+    const int left = screen.ox + (LEFT + 33) * screen.cw;
     const std::vector<Lead> all = leads();
     const bool any = std::any_of(all.begin(), all.end(), [](const Lead& l) { return l.leads; });
-    screen.small(left, y - 16, all.empty() ? "" : any ? "SIDECHAIN: THE OTHERS DIP WITH" : "SIDECHAIN: TAP THE KICK", PALETTE[DIM], false);
+    screen.small(left, y - 16, all.empty() ? "" : any ? "THE OTHERS DIP WITH" : "SIDECHAIN: TAP THE KICK", PALETTE[DIM], false);
     for (const Lead& l : all) {
         const uint32_t edge = PALETTE[l.dips ? AMBER : DIM];
         if (l.leads) screen.box(l.x, l.y, l.w, 26, PALETTE[AMBER]);
