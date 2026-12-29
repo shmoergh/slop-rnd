@@ -446,6 +446,7 @@ inline void App::drawScan() {
     Scanner::draw(board, landscape(), scanView(), write, small);
     screen.cover(board, BOARD);
     screen.uncover(1);
+    drawKinds();
     drawNames();
     const int top = knobTop();
     const Text place = decode(std::to_string(indexOf(0) + 1) + "/" + std::to_string(sampleNames().size()));

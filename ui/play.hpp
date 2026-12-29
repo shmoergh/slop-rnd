@@ -27,6 +27,7 @@ inline string App::codeText() const {
 }
 
 inline void App::save() {
+    if (trial) return;                        // it is not decided yet
     if (changed && writeWhole(file, codeText())) changed = 0;
     if (noteOpen && !changed) { shelf.opened(piece); noteOpen = false; }
 }
@@ -86,9 +87,20 @@ inline void App::evaluate(const Text& t, bool quietly) {
     messages.erase(t);
     if (messages.size() > 200) messages.clear();
     Message m{{}, true};
+    findHome();
     try {
         Program p = Compiler::compile(plainLines(t));
         settle();
+        if (!p.scale.empty()) {                   // and all that is read with it
+            const Text was = known.count("scale") ? known["scale"] : U"";
+            known["scale"] = t;
+            findHome();
+            since = player.bar();
+            if (was == t) return;
+            const std::map<string, Text> all = known;
+            for (auto& k : all) if (playing.count(k.first)) evaluate(k.second, true);
+            return;
+        }
         if (p.tempo > 0) player.tempo(p.tempo);
         if (p.scene) {
             if (!quietly) startScene(t, p);
@@ -282,7 +294,7 @@ inline string App::nameOf(const Text& block) {
     string word, second;
     in >> word >> second;
     if (word == "scene") second = sceneOf(block.substr(0, block.find(U'\n')));
-    return word == "tempo" ? word : word + " " + second;
+    return word == "tempo" || word == "scale" ? word : word + " " + second;
 }
 
 // Call before a change, and now and then: remembers what has played long enough.
@@ -290,7 +302,7 @@ inline void App::settle() {
     if (playing.empty() || player.state() != Player::PLAYING || player.bar() - since < 8) return;
     safe = {known, playing, player.tempo(), scene};
     for (auto it = safe.code.begin(); it != safe.code.end();)          // only what sounds, and what it needs
-        it = it->first == "tempo" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
+        it = it->first == "tempo" || it->first == "scale" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
 }
 
 inline void App::replaceBlock(const Block& b, const Text& t) {
@@ -304,6 +316,7 @@ inline void App::replaceBlock(const Block& b, const Text& t) {
 }
 
 inline void App::backToSafety() {
+    if (trial) dropTrial();
     settle();
     if (safe.playing.empty()) { say(U"nothing has played for 8 bars yet"); return; }
     const Version back = safe;
@@ -348,7 +361,7 @@ inline void App::backToSafety() {
     for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
     for (auto& p : back.playing) { playing[p.first] = p.second; player.mute(p.first, p.second); }
     since = player.bar();
-    if (page == SOUND_PAGE) { page = CODE_PAGE; screen.uncover(); }
+    if (page == SOUND_PAGE || page == LIBRARY_PAGE) { page = CODE_PAGE; screen.uncover(); }
     say(U"back to what played before");
 }
 
@@ -385,6 +398,10 @@ inline double App::nextLight() const {
         next = std::min(next, now() + (since < BEAT ? BEAT : length) - since);
     }
     if (page == SOUND_PAGE) for (const Hit& h : hits) if (h.start > drawn) next = std::min(next, h.start);
+    if (page == LIBRARY_PAGE && !playing.empty() && player.state() == Player::PLAYING) {      // the next step
+        const double at = player.bar() * 16;
+        next = std::min(next, now() + (std::floor(at) + 1 - at) / 16 * 240 / player.tempo() + .002);
+    }
     if (loading) next = std::min(next, player.due());
     if (cueing) next = std::min(next, player.cueDue());
     return next;

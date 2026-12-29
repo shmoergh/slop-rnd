@@ -59,7 +59,7 @@ inline void App::newPiece() {
     char tempo[32];
     snprintf(tempo, sizeof tempo, "%g", std::round(player.tempo() * 10) / 10);
     const string name = shelf.freshName();
-    arriveWith(name, "tempo " + string(tempo) + "\n\nkick: bd*4\n", {}, "", name);
+    arriveWith(name, "tempo " + string(tempo) + "\nscale a minor\n\nkick: bd*4\n", {}, "", name);
 }
 
 // Undo on this page: what is on its way does not come, or what was there comes back.
@@ -74,6 +74,7 @@ inline void App::takeBack() {
 // Reads all of it now, so that nothing has to be done at the bar. "state" says
 // which parts play. Without any, that is the first scene, or all of them.
 inline void App::arriveWith(const string& name, const string& code, Playing state, string itsScene, const string& label) {
+    if (trial) takeTrial();
     if (dirtyKnob) runKnob();
     if (!shelf.keep(piece, codeText(), playing, scene)) { say(U"the card can't be written, so nothing was loaded"); return; }
     auto next = std::make_unique<Loading>();
@@ -93,6 +94,10 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
     const auto scenes = sceneList();
     std::swap(lines, next->lines);
 
+    string& home = Compiler::home();
+    const string homeWas = home;
+    home.clear();
+    for (const Text& t : blocks) try { if (t.compare(0, 6, U"scale ") == 0) home = Compiler::compile(plainLines(t)).scale; } catch (const Mistake&) {}
     if (started) {
         if (state.empty() && !scenes.empty()) itsScene = scenes[0].first;
         for (const Text& t : blocks) {
@@ -138,6 +143,7 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
         player.arrive(std::move(a));
         cueing.reset();
     }
+    home = homeWas;
     hintUntil = 0;
     loading = std::move(next);
     if (!started || now() >= player.due()) land();
@@ -403,6 +409,7 @@ inline void App::drawShelf() {
     if (shelfScroll > 0) c.fill(0, 0, c.width, 1, FAINT);
     if (shelfScroll < all.back().y + all.back().h - c.height) c.fill(0, c.height - 1, c.width, 1, FAINT);
     screen.cover(c, BOARD);
+    drawKinds();
 
     // Under the line: what is on its way, or what the choice plays.
     drawSoundLine(LEFT, screen.cols - LEFT);

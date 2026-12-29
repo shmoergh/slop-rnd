@@ -8,6 +8,7 @@
 
 // A knob goes back with the code it is in.
 inline void App::undo(bool again) {
+    if (trial) { if (!again) dropTrial(); return; }        // what is only being tried goes first
     if (again ? Editor::redo() : Editor::undo()) takePlaces();
 }
 
@@ -35,6 +36,7 @@ inline size_t App::key(const string& s) {
     if (c == 27) {
         if (s.size() == 1) {                                          // Escape alone
             if (page == FILES_PAGE && shelfKey(KeyPress::ESCAPE, 0)) {}
+            else if (page == LIBRARY_PAGE) libraryKey(KeyPress::ESCAPE, 0);
             else if (!menu.items.empty()) menu.items.clear();
             else if (picking) picking = 0;
             else if (page == CODE_PAGE) leaveScene();
@@ -61,9 +63,10 @@ inline size_t App::key(const string& s) {
             if (keysDown.count(0)) keysDown[0].until = now() + 0.6;
             return i + 1;
         }
-        if (page == FILES_PAGE && seq.size() == 1) {
+        if (page == LIBRARY_PAGE && (seq == "5~" || seq == "6~")) libraryKey(seq == "5~" ? KeyPress::PAGE_UP : KeyPress::PAGE_DOWN, 0);
+        if ((page == FILES_PAGE || page == LIBRARY_PAGE) && seq.size() == 1) {
             static const std::map<string, int> ARROWS = {{"A", KeyPress::UP}, {"B", KeyPress::DOWN}, {"C", KeyPress::RIGHT}, {"D", KeyPress::LEFT}};
-            if (ARROWS.count(seq)) shelfKey(ARROWS.at(seq), 0);
+            if (ARROWS.count(seq)) page == FILES_PAGE ? shelfKey(ARROWS.at(seq), 0) : libraryKey(ARROWS.at(seq), 0);
         }
         if (page != CODE_PAGE) return i + 1;
         const bool extend = seq.compare(0, 3, "1;2") == 0;            // with shift
@@ -84,19 +87,24 @@ inline size_t App::key(const string& s) {
         case 2: if (page == CODE_PAGE) showPanel(!panelOn()); return 1; // Ctrl+B
         case 20: if (page == CODE_PAGE || (page == SOUND_PAGE && scanning)) press(1); return 1;           // Ctrl+T
         case 4: if (page == SOUND_PAGE) press(1); else if (page == CODE_PAGE && unitAt(line)) copyUnit(*unitAt(line)); return 1;   // Ctrl+D
-        case 12: if (page == CODE_PAGE) tidyUp(); return 1;           // Ctrl+L
+        case 12: turnPage(page == LIBRARY_PAGE ? 0 : 4); return 1;     // Ctrl+L
+        case 21: if (page == CODE_PAGE) tidyUp(); return 1;           // Ctrl+U
         case 15: turnPage(page != SOUND_PAGE); return 1;              // Ctrl+O
         case 14: turnPage(page == SOUND_PAGE && scanning ? 0 : 2); return 1;   // Ctrl+N
         case 6: turnPage(page == FILES_PAGE ? 0 : 3); return 1;       // Ctrl+F
         case 19: keepTake(); return 1;                                // Ctrl+S
         case 16: press(2); return 1;                                  // Ctrl+P
-        case 11: press(3); return 1;                                  // Ctrl+K
+        case 11: keepIdea(); return 1;                                // Ctrl+K
         case 26: press(4); return 1;                                  // Ctrl+Z
         case 25: undo(true); return 1;                                // Ctrl+Y
         case 18: backToSafety(); return 1;                            // Ctrl+R
     }
     if (page == FILES_PAGE) {
         shelfKey(c == '\r' || c == '\n' ? KeyPress::ENTER : c == 8 || c == 127 ? KeyPress::BACKSPACE : 0, c >= 32 && c < 127 ? c : 0);
+        return 1;
+    }
+    if (page == LIBRARY_PAGE) {
+        libraryKey(c == '\r' || c == '\n' ? KeyPress::ENTER : c == 8 || c == 127 ? KeyPress::BACKSPACE : c == '\t' ? KeyPress::TAB : 0, c >= 32 && c < 127 ? c : 0);
         return 1;
     }
     if (page == SOUND_PAGE) return 1;                                 // nothing to type into
@@ -133,7 +141,8 @@ inline void App::keyPressed(const KeyPress& k) {
         if (enter || k.base == U'e') press(0);
         else if (k.code == KeyPress::SPACE || k.base == U'p') press(2);
         else if (k.base == U'.') { if (k.shift) backToSafety(); else press(3); }
-        else if (k.base == U'k') press(3);
+        else if (k.base == U'k') keepIdea();
+        else if (k.base == U'l') turnPage(page == LIBRARY_PAGE ? 0 : 4);
         else if (k.base == U'r') backToSafety();
         else if (k.base == U'z') { if (k.shift) undo(true); else press(4); }
         else if (k.base == U'y') undo(true);
@@ -146,7 +155,7 @@ inline void App::keyPressed(const KeyPress& k) {
         else if (!code) return;
         else if (k.base == U'b') showPanel(!panelOn());
         else if (k.base == U'd') { if (unitAt(line)) copyUnit(*unitAt(line)); }
-        else if (k.base == U'l') tidyUp();
+        else if (k.base == U'u') tidyUp();
         else if (k.base == U'a') selectAll();
         else if (k.base == U'c') copy();
         else if (k.base == U'x') cut();
@@ -154,6 +163,7 @@ inline void App::keyPressed(const KeyPress& k) {
         return;
     }
     if (page == FILES_PAGE && shelfKey(k.repeat && enter ? 0 : enter ? int(KeyPress::ENTER) : k.code, k.sign)) return;
+    if (page == LIBRARY_PAGE) { if (!(k.repeat && enter)) libraryKey(enter ? int(KeyPress::ENTER) : k.code, k.sign); return; }
     if (k.code == KeyPress::ESCAPE) {
         if (!menu.items.empty()) menu.items.clear();
         else if (picking) picking = 0;
@@ -203,7 +213,15 @@ inline void App::fingerFrame() {
     int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
     if (finger.down && finger.fresh) {
         skipAnimation();
-        bool tab = finger.y < (page == FILES_PAGE ? 94 : 64) && column < TABS[3] + 7;
+        bool tab = finger.y < 64 && column < TABS[1] + 9;
+        if (!tab && finger.y >= 64 && row < BOARD && (page == FILES_PAGE || page == LIBRARY_PAGE || (page == SOUND_PAGE && scanning))) {
+            finger.fresh = finger.ours = false;
+            int kind = 0;
+            while (kind < 4 && column >= KIND_AT[kind + 1] - 1) kind++;
+            if (kind < 3) { turnPage(4); showKind(kind); }
+            else turnPage(kind == 3 ? 2 : 3);
+            return;
+        }
         if (page == SOUND_PAGE && !scanning && !tab && finger.y >= 64 && row < BOARD) {
             finger.fresh = finger.ours = false;
             tapWhose(column);
@@ -216,12 +234,13 @@ inline void App::fingerFrame() {
         }
         if (tab || (page != CODE_PAGE && row >= buttonTop())) {
             finger.fresh = finger.ours = false;
-            if (tab) turnPage(column < TABS[1] - 1 ? 0 : column < TABS[2] - 1 ? 1 : column < TABS[3] - 1 ? 2 : 3);
+            if (tab) turnPage(column < TABS[1] - 1 ? 0 : 4);
             else press(std::clamp((column - LEFT) / 11, 0, 4));
             return;
         }
     }
     if (page == FILES_PAGE) { shelfFinger(); return; }
+    if (page == LIBRARY_PAGE) { libraryFinger(); return; }
     if (page == SOUND_PAGE) {
         if (scanning) scanFinger(row, column);
         else soundFinger(row, column);
@@ -330,6 +349,16 @@ inline void App::fingerFrame() {
 inline void App::press(int button) {
     pressed = button;
     pressedUntil = now() + 0.15;
+    if (page == LIBRARY_PAGE && button != 2 && button != 3) {
+        if (button == 0) {
+            if (renaming) finishRenaming();
+            else if (trial) takeTrial();
+            else say(U"choose something first, and you hear it");
+        } else if (button == 1) { if (ownIdea()) removeIdea(); else keepIdea(); }
+        else if (trial) { dropTrial(); say(U"back to what was there"); }
+        else undo();
+        return;
+    }
     if (page == FILES_PAGE && button != 2 && button != 3) {
         if (naming && button != 1) { if (button == 0) finishNaming(); naming = false; }
         else if (button == 0) bring(choice);
@@ -380,8 +409,13 @@ inline void App::press(int button) {
     else undo();
 }
 
-// 0: the code, 1: the sound, 2: the scanner, 3: the files
+// 0: the code, 1: the sound, 2: the scanner, 3: the files, 4: the library
 inline void App::turnPage(int to) {
+    if (page == LIBRARY_PAGE) {
+        if (to == 4) return;
+        leaveLibrary();
+    }
+    if (to == 4) { openLibrary(); return; }
     if (page == FILES_PAGE) {
         if (to == 3) return;
         page = CODE_PAGE;
@@ -478,6 +512,14 @@ inline void App::draw() {
     if (wantSound && !panel) openSound();
     if (playing.empty() || player.state() != Player::PAUSED) heldSince = 0;
     else if (!heldSince) heldSince = now();
+    if (page == LIBRARY_PAGE) {
+        screen.clear();
+        drawHeader();
+        drawLibrary();
+        drawButtons("");
+        screen.flush(false);
+        return;
+    }
     if (page == FILES_PAGE) {
         screen.clear();
         drawHeader();

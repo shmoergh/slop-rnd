@@ -8,7 +8,7 @@
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "midi.hpp"
-#include "order.hpp"
+#include "patterns.hpp"
 #include "details.hpp"
 #include "screen.hpp"
 #include "sockets.hpp"
@@ -199,7 +199,7 @@ private:
     double lastKnobRun = 0;
 
     static constexpr int LEFT = 2, CODE = 4, TOP = 4, BAR = 11;     // BAR: how wide a dial is
-    static constexpr int TABS[] = {4, 11, 19, 26};    // where the pages stand in the top bar
+    static constexpr int TABS[] = {4, 11};    // where the pages stand in the top bar
     static constexpr double BEAT = 0.12;          // how long its light is on
     Canvas header, footer;
     // The panel under the code can be put away. What stays of it is the line with its names.
@@ -481,7 +481,7 @@ private:
     void audioStatus();
     // ---- the sound page: one synth as modules and wires
 
-    enum Page { CODE_PAGE, SOUND_PAGE, FILES_PAGE } page = CODE_PAGE;
+    enum Page { CODE_PAGE, SOUND_PAGE, FILES_PAGE, LIBRARY_PAGE } page = CODE_PAGE;
     bool wantSound = false;                   // open it when the start is over
     Patch patch;                              // the synth on the page, empty without one
     string selected;                          // a module of it
@@ -652,6 +652,70 @@ private:
 
     std::vector<Item> items(int list) const;
     void drawScan();
+    // ---- the library, see library_page.hpp
+
+    inline static const string YOURS = "yours";
+    static constexpr const char* KINDS[] = {"beats", "melodies", "sounds", "samples", "pieces"};
+    static constexpr int KIND_AT[] = {2, 10, 21, 30, 40};
+    static constexpr int PARTS_Y = 350, ROWS_Y = 404, MOVES_Y = 1048;
+    int shelfKind = Idea::BEAT;                // what is shown of it
+    string family = "kick", target, chosenIdea;      // the part it is for, and "family/name" of the choice
+    bool byHand = false;                      // the part was chosen with a tap
+    std::vector<Idea> kept;                   // your own
+    int ideaPage = 0, codeScroll = 0;
+    bool renaming = false;
+    std::map<string, std::vector<Dot>> pictures;
+    std::pair<string, std::vector<Dot>> rolled;
+    // The piece as it was before something was tried.
+    struct Trial {
+        std::vector<Text> lines;
+        int line, col;
+        std::map<string, Text> known;
+        std::map<string, bool> playing;
+        Player::State state;
+        double changed;
+        std::set<string> parts, shown;        // heard in another way, and written in another way
+    };
+    std::unique_ptr<Trial> trial;
+    struct Area { enum Kind { FAMILY, IDEA, MORE, PART_NAME, STEP, NO_STEPS, ROLL, CODE, END, MOVE } kind; int index; string name; int x, y, w, h, line = 0; };
+
+    static int perIdeaPage(size_t n) { return n > 8 ? 7 : 8; }
+    void findHome();
+    string keptFolder(int kind) const;
+    void listKept();
+    std::vector<string> families() const;
+    std::vector<const Idea*> shown() const;
+    const std::vector<Dot>& pictureOf(const Idea& i);
+    string familyOf(const string& part) const;
+    std::vector<Text> partCode(const string& part) const;
+    void openLibrary();
+    void showKind(int kind);
+    void leaveLibrary();
+    void beginTrial();
+    void hear(const std::set<string>& parts);
+    void dropTrial();
+    void takeTrial();
+    void putPart(const string& name, const std::vector<Text>& code);
+    void putSound(const Idea& i);
+    string partFor(const string& family, bool melody);
+    std::vector<Text> partOfTrial(const string& part) const;
+    void tryIdea(const Idea& i);
+    void tryMove(Move m);
+    void changeTarget(const string& part, const std::vector<Text>& code);
+    void tapStep(const string& part, int i);
+    void tapLine(const string& part, int group);
+    static bool canSwitch(const Group& g);
+    void keepIdea();
+    const Idea* ownIdea() const;
+    void removeIdea();
+    void finishRenaming();
+    std::vector<Area> libraryPlaces() const;
+    std::vector<string> shownParts() const;
+    bool libraryKey(int code, char32_t sign);
+    void libraryFinger();
+    void libraryTap(const Area& p);
+    void drawKinds();
+    void drawLibrary();
     // ---- the files page: the pieces, and the takes of each, see shelf.hpp
 
     Shelf shelf;
@@ -736,4 +800,5 @@ private:
 #include "sound_page.hpp"
 #include "scan_page.hpp"
 #include "files_page.hpp"
+#include "library_page.hpp"
 #include "intro.hpp"

@@ -146,7 +146,10 @@ inline void App::playKey(int number, bool down, int as) {
         const auto scenes = sceneList();
         auto s = std::find_if(scenes.begin(), scenes.end(), [&](auto& x) { return x.first == key.part; });
         if (s == scenes.end()) say(U"there is no scene called " + decode(key.part));
-        else goScene(s->second);
+        else {
+            if (trial) takeTrial();
+            goScene(s->second);
+        }
     }
     else if (key.action == "solo") solo(key.part);
     else if (key.action == "hold") player.hold(as, key.hold, key.part);

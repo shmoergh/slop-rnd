@@ -226,6 +226,7 @@ public:
         Cover& c = covers[which];
         c.was.pixels.clear();
         for (int i = c.from * cols; i < c.to * cols; i++) shown[i].ch = 0;
+        if (oy + c.to * ch > stripBottom) strips[0].pixels.clear();        // it was over the buttons too
         c.from = c.to = 0;
     }
     void uncover() { uncover(0); uncover(1); }

@@ -217,8 +217,8 @@ written, so a word can't freeze the instrument.
 
 ## 6. The screen
 
-- **Tabs:** `code`, `sound` (modules and wires), `scan` (samples), which show
-  the same piece, and `files` (all pieces). *Exists.*
+- **Tabs:** `code` and `library` (beats, melodies, sounds, samples, pieces). The sound
+  page, with modules and wires, opens from the code. *Exists.*
 - **Look:** one colour on black, one fixed-width font, thin lines.
 - **Colour:** one base colour and one signal colour. Amber with orange is the
   standard. The signal colour is only for warnings and for things that move other

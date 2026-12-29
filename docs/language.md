@@ -63,6 +63,18 @@ Numbers after `*`, `/`, `:` and inside `( )` can be patterns too: `bd*<2 4>`.
 | `euclid 3 8` | The same as a rhythm of `x(3,8)` |
 | `octave 1` `transpose 7` `add 2` | Up by octaves, keys, or steps of the scale |
 
+`scale a minor` at the left edge, on a line of its own like `tempo`, is the scale of the
+whole piece. Every part that has no `scale` or `root` of its own reads its numbers in it:
+
+```
+tempo 124
+scale a minor
+
+lead
+  notes 0 2 4 7
+  sound supersaw
+```
+
 One sound goes along with the rhythm of the notes, and one note with the rhythm
 of the sounds.
 

@@ -32,6 +32,7 @@ struct Program {
     std::string part;                          // empty for a tempo or a synth
     std::shared_ptr<const Patch> patch;        // a synth
     double tempo = 0;                          // beats per minute, 0 when not given
+    std::string scale;                         // "a minor", for every part without its own
     Pattern pattern;
     std::set<std::string> sounds;
 };
@@ -464,6 +465,9 @@ private:
 
 class Compiler {
 public:
+    // The scale of the piece, for parts that are read from now on.
+    static std::string& home() { static thread_local std::string scale; return scale; }
+
     // Turns the lines of one block into something to play. Throws a Mistake.
     static Program compile(const std::vector<std::string>& code) {
         Compiler c;
@@ -687,6 +691,17 @@ private:
             for (n++; n < code.size(); n++) if (!code[n].empty()) fail("tempo can't have lines under it", int(n), 0);
             return out;
         }
+        if (head.compare(0, 6, "scale ") == 0) {
+            Line l;
+            l.word = "scale";
+            l.line = first;
+            l.from = 5;
+            l.to = head.size();
+            scale(l);
+            out.scale = head.substr(std::min(head.find_first_not_of(' ', 5), head.size()));
+            for (n++; n < code.size(); n++) if (!code[n].empty()) fail("scale can't have lines under it", int(n), 0);
+            return out;
+        }
         out.part = partName(head);
         if (out.part.empty()) {
             std::string word = head.substr(0, head.find(' '));
@@ -716,7 +731,18 @@ private:
             if (n < code.size()) fail("this line should start under the one above it", int(n), 0);
         }
         if (lines.empty()) fail("this part is empty. Add a line like: sound bd*4", first, 0);
-        out.pattern = apply(sources(lines, first), lines);
+        out.pattern = sources(lines, first);
+        auto has = [&](const char* a, const char* b) { return std::any_of(lines.begin(), lines.end(), [&](const Line& l) { return l.word == a || l.word == b; }); };
+        if (!home().empty() && has("notes", "note") && !has("scale", "root")) {      // the scale of the piece
+            code.push_back("scale " + home());
+            Line l;
+            l.word = "scale";
+            l.line = int(code.size()) - 1;
+            l.from = 5;
+            l.to = code.back().size();
+            out.pattern = scale(l)(out.pattern);
+        }
+        out.pattern = apply(out.pattern, lines);
         test(first);
         return out;
     }

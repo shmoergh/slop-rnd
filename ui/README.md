@@ -25,10 +25,12 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `menus.hpp` | The bars at the top and the bottom of every page |
 | `sockets.hpp` `connect.hpp` | What a knob can turn, and connecting it by touch |
 | `order.hpp` | Which sound belongs to which part, who plays in a scene, and changing that in the text |
+| `patterns.hpp` | The beats, melodies and sounds of the library, the four moves, steps to tap |
 | `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
 | `code_page.hpp` `panel.hpp` `scenes.hpp` | The code, and the part, knobs, keys and scenes under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
+| `library_page.hpp` | The library, and trying things in the piece |
 | `sound_page.hpp` `scan_page.hpp` `files_page.hpp` `intro.hpp` | The other pages, and the start |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
@@ -62,7 +64,7 @@ when you tap it.
 | --- | --- | --- |
 | Run the part | Ctrl+Enter | Ctrl+E |
 | Play and pause; plays everything at first, or the first scene | Ctrl+Space | Ctrl+P |
-| Stop at once, back to bar 1 | Ctrl+. | Ctrl+K |
+| Stop at once, back to bar 1 | Ctrl+. | Alt+. |
 | Back to safety: the last version that played for 8 bars | Ctrl+Shift+. | Ctrl+R |
 | Mute or unmute the part | Ctrl+M | Ctrl+T |
 | Undo, redo | Ctrl+Z, Ctrl+Shift+Z | Ctrl+Z, Ctrl+Y |
@@ -70,10 +72,11 @@ when you tap it.
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
 | Your own [keys](../docs/language.md#keys) | F2 to F12 | the same; `hold` lasts for a moment |
 | Start a [scene](../docs/language.md#scenes) | F2 to F12, those without a job | the same |
-| Sound page, scanner, files, and back | Ctrl+O, Ctrl+N, Ctrl+F | the same |
+| Library, sound page, scanner, files, and back | Ctrl+L, Ctrl+O, Ctrl+N, Ctrl+F | the same |
+| Keep the pattern or the sound at the cursor in the library | Ctrl+K | the same |
 | Keep a take, on any page | Ctrl+S | the same |
 | Copy the part, sound or scene at the cursor | Ctrl+D | the same |
-| Put each sound under its part | Ctrl+L | the same |
+| Put each sound under its part | Ctrl+U | the same |
 | Hide the panel under the code, and bring it back | Ctrl+B | the same |
 
 The left Alt does the same as Ctrl, and is what the bar at the bottom shows:
@@ -171,9 +174,42 @@ everything. Type on the Pi's screen from there with
 
 `screenshot.py` saves the screen as a PNG and `fake-touch.py` simulates a finger.
 
+## The library
+
+`library` in the top bar (Ctrl+L) has five kinds of things: beats, melodies, sounds,
+samples (the scanner) and pieces (the files). It opens at the kind the cursor is on.
+
+A tap on one plays it in the piece, in time, with the sound of the part. If nothing
+plays yet, the piece starts. Nothing is decided until you take it, and until then
+nothing is saved.
+
+| Touch | Key | What it does |
+|---|---|---|
+| Tap one | Arrows | Hear it in the piece. Each choice starts from what was there before |
+| Tap a part | | The one it is for. Without that, a part of the same kind, or a new one |
+| Tap a step | | A hit more or less. For beats that fit in 16 steps |
+| Tap the square left of a line | | Switch the line off, as a comment, or on |
+| `fuller` `thinner` `another` `stranger` | F T A S | Rewrite the pattern |
+| `take` | Enter | It is in the piece; undo brings back what was there |
+| `back` | Escape | As it was before. Once more goes to the code |
+| `keep` | Ctrl+K | Put the pattern or the sound of the part under `yours` |
+| | Tab, Page Up and Down | The next kind, the next family |
+
+Going to the code takes it as well. The chosen one of `yours` gets another name with one
+more tap, and `remove` moves it to `library/removed`. What is in a piece never changes
+with the library. Your own ones are text files:
+
+```
+patterns/library/beats/broken.slop
+patterns/library/melodies/night.slop
+patterns/library/sounds/acid 2.slop
+```
+
+In a beat, `x` is the sound of the part that plays it.
+
 ## The files
 
-The `files` tab lists the pieces, the open one first. A piece is one page of code. A
+`pieces` in the library lists the pieces, the open one first. A piece is one page of code. A
 take is a piece as it was at one moment: the code, where the knobs were, and which
 parts played or were muted.
 
@@ -208,7 +244,7 @@ can't be deleted on the screen yet.
 
 ## The scanner
 
-The `scan` tab shows a sample as a landscape: time runs from left to right, low
+`samples` in the library shows a sample as a landscape: time runs from left to right, low
 notes are in front, high notes at the back. A tap on the selected `sample` module
 of the sound page opens it too.
 

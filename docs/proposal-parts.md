@@ -1,8 +1,8 @@
 # Proposal: parts, sounds, scenes and the library
 
-Written on 2026-12-29 and changed the same day after your remarks. Section 1 is built,
-and from section 2 opening a sound from the code. `sound` and `scan` stay in the top bar
-until there is a library. The rest is not built, unless it says so.
+Written on 2026-12-29 and changed the same day after your remarks. Sections 1
+and 3 are built, and from section 2 opening a sound from the code. The rest is not built,
+unless it says so.
 
 ## The idea people should get
 
@@ -94,8 +94,8 @@ arp
   learn what it does. A line that is off stays, as a comment.
 - **Four families:** bass lines, arpeggios, chords, leads. Each has segments from plain to
   rich, and every one is the plain motif with lines added.
-- **They fit together.** One `scale a minor` at the top is for the whole piece. New. Bass
-  lines can follow the chords of another part. Also new, and to be worked out.
+- **They fit together.** One `scale a minor` at the top is for the whole piece. Bass
+  lines follow the chords of another part, when they are written as chords.
 - Everything in the example above works in the language of today.
 
 ### Four moves

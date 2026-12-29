@@ -152,6 +152,7 @@ private:
         struct stat s{};
         return stat(path.c_str(), &s) == 0 ? s.st_mtime : 0;
     }
+public:
     // Of all files that end in .slop, without that.
     static std::vector<std::string> names(const std::string& folder) {
         std::vector<std::string> all;

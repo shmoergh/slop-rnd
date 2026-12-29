@@ -5,7 +5,7 @@
 #include "editor.hpp"
 #include "keyboard.hpp"
 #include "midi.hpp"
-#include "order.hpp"
+#include "patterns.hpp"
 #include "player.hpp"
 #include "sample.hpp"
 #include "shelf.hpp"
@@ -566,6 +566,108 @@ static void testKeys() {
     same(play("key: bd", "s"), "0-1:bd", "a part called key plays");
 }
 
+// ---------------------------------------------------------------- The library
+
+static std::string joinedCode(const std::vector<Text>& all) {
+    std::string s;
+    for (const Text& l : all) s += (s.empty() ? "" : "/") + encode(l);
+    return s;
+}
+
+static void testLibrary() {
+    auto part = [](const std::string& code) { return partsOf(code)[0]; };
+    auto compiles = [](const std::vector<Text>& code) -> std::string {
+        std::vector<std::string> all;
+        for (const Text& l : code) all.push_back(plain(l));
+        try { Compiler::compile(all); return "yes"; } catch (const Mistake& m) { return m.text; }
+    };
+    auto idea = [](const std::string& family, const std::string& name) {
+        for (const Idea& i : ideas()) if (i.family == family && i.name == name && i.kind != Idea::SOUND) return i;
+        return ideas()[0];
+    };
+    // Everything in it can be read, and heard
+    std::string wrong;
+    for (const Idea& i : ideas())
+        for (const std::vector<Text>& p : partsOf(i.code)) {
+            std::vector<Text> code = p;
+            if (i.kind == Idea::BEAT) code = withBeat(freshPart("p", i.family), p);
+            if (i.kind == Idea::MELODY) code = withMelody(freshPart("p", i.family), i, {"a3 minor", "<0 0 -2 -1>"}, false);
+            if (compiles(code) != "yes" || (i.kind != Idea::SOUND && dotsOf(code, 4).empty())) wrong += i.family + "/" + i.name + " ";
+            // and any moves from there
+            std::vector<Text> now = code;
+            for (unsigned k = 0; k < 12 && i.kind != Idea::SOUND; k++) {
+                const Moved m = moved(now, Move((k * 7 + k / 9 + i.name.size()) % 4), k * 31 + unsigned(i.name.size()));
+                if (m.says.empty()) wrong += "(silent move) ";
+                if (m.part.empty()) continue;
+                if (compiles(m.part) != "yes") { wrong += i.name + " after " + m.says + ": " + joinedCode(m.part) + " "; break; }
+                now = m.part;
+            }
+        }
+    same(wrong, "", "all of the library");
+
+    const std::vector<Text> bass = part("bass\n  notes ~ 0\n  root <a1 a1 f1 g1>\n  sound hum\n  swing 8\n  lpf knob 1 200 to 900\n  gain .9\n  # off .5\n  #   octave 2\n  # mine");
+    const std::vector<Text> stabs = part("stabs\n  chords <am7 am7 fmaj7 g6>");
+    const Around around = aroundOf({bass, stabs}, "bass", "");
+    same(around.scale + "|" + around.follow, "a3 minor|<0 0 -2 -1>", "the chords to follow");
+    same(aroundOf({stabs}, "bass", "a minor").follow, "<0 0 -2 -1>", "with a scale for the piece");
+    same(aroundOf({part("x\n  chords <c em f g>")}, "bass", "").scale + aroundOf({part("x\n  chords <c em f g>")}, "bass", "").follow, "c3 major<0 2 3 -3>", "in major");
+    same(aroundOf({}, "bass", "").scale, "a3 minor", "alone");
+    same(joinedCode(withMelody(bass, idea("bass", "octaves"), around, false)), "bass/  notes [0 7]*4/  sound hum/  swing 8/  lpf knob 1 200 to 900/  gain .9/  # mine/  scale a1 minor/  add <0 0 -2 -1>", "a melody keeps the sound");
+    same(joinedCode(withMelody(part("bass\n    notes 0\n    sound hum"), idea("bass", "octaves"), {"a minor", ""}, true)), "bass/    notes [0 7]*4/    sound hum/    octave -2", "with the scale of the piece");
+    same(joinedCode(withMelody(part("t: arpy*8\n  notes 0 .. 7\n  scale c minor"), idea("arps", "shadow"), {"a3 minor", ""}, false)),
+         "t: arpy/  notes 0 2 4 <7 9 6 8>/  scale c minor/  off .125/    octave 1/    gain * .6", "its own scale stays");
+    same(joinedCode(withBeat(part("hats: 808oh:1*16\n  swing 8\n  gain .5\n  every 4: fast 2\n  gain * [1 .5]"), part("hats: [~ x]*4\n  drop .2"))), "hats: [~ 808oh:1]*4/  swing 8/  gain .5/  drop .2", "a beat keeps the sound");
+    same(joinedCode(withBeat(part("kick: kick\n  slice 8 0 0 0 0"), part("kick: x*4"))), "kick: kick*4", "slices make room");
+    same(patternOf(part("hats: [~ hh]*4 cp\n  gain .5\n  every 4: fast 2")), "hats: [~ x]*4 cp\n  every 4: fast 2\n", "what is kept of a beat");
+    same(patternOf(bass), "bass\n  notes ~ 0\n  swing 8\n  # off .5\n  #   octave 2\n", "and of a melody");
+
+    auto steps = [&](const std::string& value) { Steps16 s; return readSteps16(part("x: " + value), s) ? writeSteps16(s) : "no"; };
+    same(steps("bd*4") + "|" + steps("[~ hh]*4") + "|" + steps("~ cp") + "|" + steps("bd*16"), "bd*4|[~ hh]*4|~ ~ cp ~|bd*16", "steps");
+    same(steps("bd:2 hh [bd ~ ~ hh] ~") + "|" + steps("bd(3,8)"), "bd:2 hh [bd ~ ~ hh] ~|bd [~ bd] ~ bd", "several sounds");
+    same(steps("<bd cp>") + steps("bd?") + steps("bd*3") + steps("[bd, hh]") + steps("bd*32"), "nononono" "no", "more than steps");
+    for (int k = 1; k < 65536; k += 257) {     // all kinds of rows come back as they were
+        Steps16 s(16), back;
+        for (int i = 0; i < 16; i++) if (k >> i & 1) s[size_t(i)] = i % 5 ? "a1" : "b1";
+        if (!readSteps16(part("x: " + writeSteps16(s)), back) || back != s) { same(writeSteps16(s), "", "steps there and back"); break; }
+    }
+
+    std::vector<Text> lines = part("a\n  notes 0\n  off .5\n    octave 1\n\n    gain .5\n  room .2");
+    switchLines(lines, groupsOf(lines)[1]);
+    same(joinedCode(lines), "a/  notes 0/  # off .5/  #   octave 1//  #   gain .5/  room .2", "a line off");
+    same(std::to_string(groupsOf(lines).size()) + groupsOf(lines)[1].word + (groupsOf(lines)[1].off ? " off" : ""), "3off off", "it is still a line");
+    switchLines(lines, groupsOf(lines)[1]);
+    same(joinedCode(lines), "a/  notes 0/  off .5/    octave 1//    gain .5/  room .2", "and on");
+    same(joinedCode(moved(part("a: x\n  notes 0 2\n  # off .5\n  #   octave 1"), FULLER, 1).part), "a: x/  notes 0 2/  off .5/    octave 1", "fuller switches it on");
+    same(joinedCode(moved(part("a: x\n  notes 0 2\n  off .5\n    octave 1"), THINNER, 1).part), "a: x/  notes 0 2/  # off .5/  #   octave 1", "thinner switches it off");
+    same(moved(part("a: x\n  notes 0 2"), THINNER, 1).says, "that is as thin as it gets", "no thinner");
+    for (unsigned k = 0; k < 50; k++) {        // the rhythm stays, and the first note
+        const std::string n = plain(moved(part("a: x\n  notes 0 [2 4]*2 ~ <7 9>!2 0(3,8)"), ANOTHER, k).part[1]);
+        std::string shape;
+        for (size_t i = 0; i < n.size(); i++) if (!isdigit(static_cast<unsigned char>(n[i])) && !(n[i] == '-' && i + 1 < n.size() && isdigit(static_cast<unsigned char>(n[i + 1])))) shape += n[i];
+        if (shape != "  notes  [ ]* ~ < >! (,)" || n.compare(0, 9, "  notes 0") != 0 || n.find("]*2") == std::string::npos || n.find("(3,8)") == std::string::npos) { same(n, "", "other notes"); break; }
+    }
+
+    // One scale for the piece
+    same(Compiler::compile({"scale a minor"}).scale, "a minor", "the scale of the piece");
+    auto key = [](const std::vector<std::string>& code) {
+        budget = 10000;
+        std::vector<double> keys;
+        pitches(Compiler::compile(code).pattern({0, 1})[0].controls, keys);
+        return int(keys[0]);
+    };
+    Compiler::home() = "a minor";
+    between(key({"x", "  notes 2", "  sound a"}), 60, 60, "in the scale of the piece");
+    between(key({"x", "  notes 2", "  sound a", "  octave -1"}), 48, 48, "an octave down");
+    between(key({"x", "  notes 2", "  sound a", "  scale c major"}), 52, 52, "or in its own");
+    between(key({"x", "  notes 2", "  sound a", "  root c4"}), 62, 62, "or with a root");
+    between(key({"x", "  notes c5", "  sound a"}), 72, 72, "and a named note stays");
+    Compiler::home().clear();
+    between(key({"x", "  notes 2", "  sound a"}), 62, 62, "without one");
+    std::string says;
+    try { Compiler::compile({"scale a funny"}); } catch (const Mistake& m) { says = m.text.substr(0, 28); }
+    same(says, "I don't know the scale funny", "a scale that isn't one");
+}
+
 static std::string sceneText(const std::string& code) {
     try {
         const auto s = Compiler::compile(split(code)).scene;
@@ -820,6 +922,7 @@ int main() {
     testSockets();
     testKeys();
     testScenes();
+    testLibrary();
     // Rhythms
     rhythm("bd", "0-1:bd");
     rhythm("909*4", "0-0.25:909 0.25-0.5:909 0.5-0.75:909 0.75-1:909");

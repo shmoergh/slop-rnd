@@ -435,8 +435,8 @@ inline void App::hold() {
     menu = {kind, g.name, {}, 0, 0};
     std::vector<int> from;
     if (kind == Shape::SCENE) menu.items = {"copy", "edit", "remove"};
-    else if (kind == Shape::PART) menu.items = {"copy", "sound", "remove"};
-    else menu.items = {"open", "copy"};
+    else if (kind == Shape::PART) menu.items = {"copy", "sound", "keep", "remove"};
+    else menu.items = {"open", "copy", "keep"};
     if (kind == Shape::SOUND && u->users.empty()) menu.items.push_back("remove");
     if (kind != Shape::SCENE && tidied(lines, from) != lines) menu.items.push_back("tidy");
     menu.x = std::clamp(finger.x - 60, 24, 736 - int(menu.items.size()) * MENU_W);
@@ -455,6 +455,12 @@ inline void App::tapMenu(int x, int y) {
     if (what == "copy") copyUnit(*u);
     else if (what == "remove") removeUnit(*u);
     else if (what == "tidy") tidyUp();
+    else if (what == "keep") {
+        line = u->first;
+        col = 0;
+        anchor.line = -1;
+        keepIdea();
+    }
     else if (what == "edit") {
         line = u->first;
         col = int(lines[size_t(line)].size());
