@@ -261,8 +261,6 @@ key 6 type [~ cp]*2
 | `type [~ cp]*2` | Types that at the cursor |
 | `play` `stop` | Like the buttons on the screen |
 
-They are on the screen too, under `keys`.
-
 ## Changes
 
 | | |

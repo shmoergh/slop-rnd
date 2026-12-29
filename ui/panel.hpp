@@ -223,16 +223,16 @@ inline void App::drawPanelTabs() {
     const int x = screen.ox + (PANEL_TABS - 4) * screen.cw, y = screen.oy + knobTop() * screen.ch + 9;
     for (int j = 0; j < 10; j++) for (int side : {-1, 1}) screen.box(x + 14 + side * (panelOn() ? 9 - j : j) - (side < 0), y + j, 3, 1, PALETTE[AMBER]);
 
-    for (int i = 0; i < 5; i++) screen.text(panelTab(i), knobTop(), PANEL_NAMES[i], i == view && panelOn() ? BRIGHT : DIM, i == view && panelOn());
+    for (int i = 0; i < 4; i++) screen.text(panelTab(i), knobTop(), PANEL_NAMES[i], i == view && panelOn() ? BRIGHT : DIM, i == view && panelOn());
 }
 
 inline void App::drawKnobs(const Block* b) {
     const int top = knobTop();
     int from = LEFT;
     const string synth = b ? synthOf(lines[b->first]) : "";
-    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : view == MIXER_VIEW ? U"mixer" : globalShown() ? U"global" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
+    Text name = view == KNOBS_VIEW ? U"knobs" : view == MIXER_VIEW ? U"mixer" : globalShown() ? U"global" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
     if (name.empty() && b) name = decode(sceneOf(blockText(*b)));
-    if (name.size() > 12) name.resize(12);
+    if (name.size() > 18) name.resize(18);
     if (!name.empty()) {
         screen.text(LEFT, top, name, BRIGHT, true);
         from += int(name.size()) + 1;
@@ -241,7 +241,6 @@ inline void App::drawKnobs(const Block* b) {
     drawPanelTabs();
     if (!panelOn()) return;
     if (view == KNOBS_VIEW) { drawTurned(); return; }
-    if (view == KEYS_VIEW) { drawProgrammed(); return; }
     if (view == MIXER_VIEW) { drawMixer(); return; }
     if (globalShown()) { drawGlobal(); return; }
     if (!synth.empty()) {
@@ -288,37 +287,5 @@ inline void App::drawTurned() {
         string part = upper(first->part);
         part.resize(std::min(part.size(), size_t(17) - low.size() - high.size() - also.size()));
         drawDial(c, r, knobs.at(k), false, AMBER, low, part + also, high);
-    }
-}
-
-inline void App::drawProgrammed() {
-    const auto all = programmed();
-    for (int i = 0; i < 12; i++) {
-        const int c = LEFT + i % 4 * 14, r = knobTop() + 2 + i / 4 * 2;
-        if (i == 11) {                         // the last place is for the keyboard
-            screen.text(c, r, U"keyboard", hasKeyboard() ? AMBER : DIM);
-            auto it = settings.find("keyboard");
-            screen.text(c + 9, r, decode(it == settings.end() ? "us" : it->second), hasKeyboard() ? BRIGHT : DIM);
-            continue;
-        }
-        auto it = all.find(i + 2);
-        const Text name = decode("F" + std::to_string(i + 2));
-        screen.text(c, r, name, it == all.end() ? DIM : BRIGHT, it != all.end());
-        if (it == all.end()) continue;
-        const Text& l = lines[it->second.line];
-        const string scene = sceneOf(l);
-        Text what = !scene.empty() ? decode(scene) : l.substr(std::min(l.find_first_not_of(U"0123456789 ", 4), l.size()));
-        const bool down = std::any_of(keysDown.begin(), keysDown.end(), [&](auto& d) { return d.second.key == it->second.key; });
-        const int at = c + int(name.size()) + 1, room = BAR - int(name.size()) - 1;
-        if (int(what.size()) <= room) {
-            for (int x = 0; x < int(what.size()); x++) screen.put(at + x, r, what[size_t(x)], it->second.key ? AMBER : DIM, false, down);
-            continue;
-        }
-        // A long one in small letters
-        what.resize(std::min(what.size(), size_t(room * screen.cw / 8)));
-        const int x = screen.ox + at * screen.cw, y = screen.oy + r * screen.ch + 7;
-        const uint32_t colour = PALETTE[it->second.key ? AMBER : DIM];
-        if (down) screen.box(x - 2, y - 1, int(what.size()) * 8 + 4, 18, colour);
-        screen.small(x, y, encode(what), down ? BACK : colour, false);
     }
 }

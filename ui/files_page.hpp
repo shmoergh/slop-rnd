@@ -161,7 +161,7 @@ inline void App::land() {
 
     while (!keysDown.empty()) letGo(keysDown.begin()->first);
     soloPart.clear();
-    square = heldKnob = touchedKey = 0;
+    square = heldKnob = 0;
     dragKnob = dragSlot = -1;
     pulling = finger.ours = false;
     if (page == SOUND_PAGE) { page = CODE_PAGE; wantSound = false; screen.uncover(); }
@@ -305,6 +305,7 @@ inline void App::shelfFinger() {
     } else if (!finger.down && finger.ours) {
         finger.ours = false;
         const int top = screen.oy + BOARD * screen.ch;
+        if (!finger.moved && hasKeyboard() && (finger.y0 - screen.oy) / screen.ch >= layoutRow() - 1 && finger.x0 > screen.ox + (screen.cols - LEFT - 13) * screen.cw) nextLayout();
         if (!finger.moved && finger.y0 >= top && finger.y0 < top + SHELF_ROWS * screen.ch) shelfTap(finger.x0 - screen.ox, finger.y0 - top + shelfScroll);
     }
 }
@@ -415,6 +416,7 @@ inline void App::drawShelf() {
     // Under the line: what is on its way, or what the choice plays.
     drawSoundLine(LEFT, screen.cols - LEFT);
     const int row = knobTop() + 2;
+    if (hasKeyboard()) screen.text(screen.cols - LEFT - int(layoutName().size()), layoutRow(), layoutName(), AMBER);
     if (loading) {
         auto fill = [this](int x, int y, int w, int h, uint32_t k) { screen.box(x, y, w, h, k); };
         auto letters = [this](int x, int y, const string& s, uint32_t k, bool bold) { screen.small(x, y, s, k, bold); };
@@ -439,7 +441,7 @@ inline void App::drawShelf() {
     int column = LEFT, at = row;
     for (auto& n : names) {
         if (column + int(n.first.size()) > screen.cols - LEFT) { column = LEFT; at += 2; }
-        if (at >= buttonTop() - 1) break;
+        if (at >= buttonTop() - 1 - hasKeyboard()) break;
         screen.text(column, at, decode(n.first), n.second ? DIM : AMBER);
         column += int(n.first.size()) + 2;
     }

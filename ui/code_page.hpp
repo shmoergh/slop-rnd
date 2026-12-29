@@ -270,17 +270,9 @@ inline void App::fingerFrame() {
             finger.ours = false;
             if (column < PANEL_TABS - 1) { showPanel(!panelOn()); return; }
             int tab = 0;
-            while (tab < 4 && column >= panelTab(tab + 1) - 1) tab++;
+            while (tab < 3 && column >= panelTab(tab + 1) - 1) tab++;
             view = Panel(tab);
             showPanel(true);
-            return;
-        }
-        if (!panel && row > knobTop() && view == KEYS_VIEW) {
-            const int slot = std::clamp((column - LEFT) / 14, 0, 3) + std::clamp((row - knobTop() - 2) / 2, 0, 2) * 4;
-            finger.ours = false;
-            touchedKey = slot + 2;
-            if (slot == 11) nextLayout();
-            else playKey(touchedKey, true);
             return;
         }
         if (!panel && row > knobTop() && view == MIXER_VIEW) { touchMixer(); return; }
@@ -323,9 +315,6 @@ inline void App::fingerFrame() {
             scroll = std::max(0, fingerScroll + (finger.y0 - finger.y) / screen.ch);
             follow = false;
         }
-    } else if (!finger.down && touchedKey) {
-        playKey(touchedKey, false);
-        touchedKey = 0;
     } else if (!finger.down && heldKnob) {
         heldKnob = 0;
         finger.ours = false;

@@ -27,7 +27,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `order.hpp` | Which sound belongs to which part, who plays in a scene, and changing that in the text |
 | `patterns.hpp` | The beats, melodies and sounds of the library, the four moves, steps to tap |
 | `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
-| `code_page.hpp` `panel.hpp` `scenes.hpp` `mixer.hpp` `global.hpp` | The code, and the part, knobs, keys, mixer and everything together under it |
+| `code_page.hpp` `panel.hpp` `scenes.hpp` `mixer.hpp` `global.hpp` | The code, and the part, knobs, mixer and everything together under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `library_page.hpp` | The library, and trying things in the piece |
@@ -91,7 +91,7 @@ the last minute; twice as high is four times as much.
 An opening bracket brings its closing one along, and goes around a selection.
 
 A USB keyboard can be plugged in at any time. Its layout is chosen by tapping
-`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. The layout and the knobs of MIDI
+`keyboard us` at the bottom of the pieces in the library: `us`, `uk`, `de` or `hu`. The layout and the knobs of MIDI
 controllers are kept in `~/.config/slop2/settings`.
 
 A keyboard is only a keyboard: the knobs of the instrument will be connected to the Pi
@@ -110,7 +110,7 @@ instead, hold it down for some seconds.
 | Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
-| Tap `part`, `knobs`, `keys`, `mixer` or `global` | What the panel under the code shows |
+| Tap `part`, `knobs`, `mixer` or `global` | What the panel under the code shows |
 | Tap the arrow next to them | Hide the panel, so that there is room for more code, or bring it back |
 | Tap a scene in the strip | It starts at the next bar |
 | Tap `+` in the strip | A new scene, with the parts that play now |

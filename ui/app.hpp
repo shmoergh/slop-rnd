@@ -203,7 +203,7 @@ private:
     int scsynth = -1, touch = -1;
     int touchMaxX = 799, touchMaxY = 1279;
     struct { bool down = false, fresh = false, moved = false, ours = false; int x = 0, y = 0, x0 = 0, y0 = 0; } finger;
-    int fingerScroll = 0, touchedKey = 0, dragKnob = -1;
+    int fingerScroll = 0, dragKnob = -1;
     double dragAmount = 0;
     bool dirtyKnob = false;
     double lastKnobRun = 0;
@@ -297,6 +297,8 @@ private:
     void loadSettings();
     void saveSettings();
     void nextLayout();
+    Text layoutName() const { auto it = settings.find("keyboard"); return U"keyboard " + decode(it == settings.end() ? "us" : it->second); }
+    int layoutRow() const { return buttonTop() - 2; }        // on the page of the pieces, at the right
     void openDevices();
     void readDevice(size_t i);
     void controlTurned(int control, double place);
@@ -309,10 +311,10 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    static constexpr int PANEL_TABS = 23;      // where their names start
-    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, MIXER_VIEW, GLOBAL_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 29;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, MIXER_VIEW, GLOBAL_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
-    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"mixer", U"global"};
+    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"mixer", U"global"};
     static int panelTab(int i) { int at = PANEL_TABS; for (int k = 0; k < i; k++) at += int(Text(PANEL_NAMES[k]).size()) + 2; return at; }
 
     // ---- the faders, see mixer.hpp
@@ -512,7 +514,6 @@ private:
     bool hearMeters(const uint8_t* p, size_t n);
     template <class Fill> bool trace(const Fill& fill, int x, int middle, int width, int high, int thick, uint32_t colour) const;
     void drawPanelTabs();
-    void drawProgrammed();
 
     // ---- touch
 
