@@ -279,6 +279,9 @@ private:
     void openDevices();
     void readDevice(size_t i);
     void controlTurned(int control, double place);
+    bool volumeKnob(const KeyPress& k);
+    int chosenKnob = 0;                       // the one it turns
+    Clicks clicks;
     bool hasKeyboard() const { return std::any_of(devices.begin(), devices.end(), [](const Device& d) { return !d.midi; }); }
 
     // ---- the panel under the code: a part, the knobs or the keys

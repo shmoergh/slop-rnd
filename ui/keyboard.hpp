@@ -12,9 +12,10 @@
 #include <vector>
 
 struct KeyPress {
-    enum Code { ESCAPE = 1, BACKSPACE = 14, TAB = 15, ENTER = 28, SPACE = 57, F1 = 59, F10 = 68, F11 = 87, F12 = 88, PAD_ENTER = 96,
+    enum Code { ESCAPE = 1, BACKSPACE = 14, TAB = 15, ENTER = 28, SPACE = 57, F1 = 59, F10 = 68, F11 = 87, F12 = 88, PAD_ENTER = 96, MUTE = 113, QUIETER = 114, LOUDER = 115,
                 HOME = 102, UP = 103, PAGE_UP = 104, LEFT = 105, RIGHT = 106, END = 107, DOWN = 108, PAGE_DOWN = 109, DELETE = 111 };
     int code = 0;
+    double at = 0;                            // when, in seconds
     char32_t sign = 0;                        // what it types, or 0
     char32_t base = 0;                        // the same without shift, for shortcuts
     bool down = false, repeat = false, ctrl = false, shift = false;
@@ -59,6 +60,21 @@ inline char32_t signOf(const Layout& l, int code, bool shift, bool alt, bool cap
     const bool letter = (small >= U'a' && small <= U'z') || (small >= 0xE0 && small < 0x180 && small != U'ß');
     return (letter && caps ? !shift : shift) ? l.shift[size_t(at)] : small;
 }
+
+// How far one click of a volume knob turns one of ours. Quick clicks go further, and
+// with shift they are small. Slowly it takes 80 clicks from end to end, quickly 25.
+class Clicks {
+public:
+    double read(double at, bool up, bool fine) {
+        const double since = at - last;
+        last = at;
+        const double step = fine ? .0025 : since < .04 ? .04 : since < .09 ? .025 : .0125;
+        return up ? step : -step;
+    }
+
+private:
+    double last = -1e9;
+};
 
 // Follows the keys that are down and says what each event means.
 class KeyReader {

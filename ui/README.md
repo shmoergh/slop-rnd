@@ -66,7 +66,8 @@ the last minute; twice as high is four times as much.
 An opening bracket brings its closing one along, and goes around a selection.
 
 A USB keyboard can be plugged in at any time. Its layout is chosen by tapping
-`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. That and the knobs of MIDI
+`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. Its volume knob, if it has one, turns
+the [knobs](../docs/language.md#knobs). The layout and the knobs of MIDI
 controllers are kept in `~/.config/slop2/settings`.
 
 | Touch | |

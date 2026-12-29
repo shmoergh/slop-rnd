@@ -85,8 +85,14 @@ inline Range usualRange(const std::string& word, double value) {
 inline bool findSocket(const std::vector<std::string>& block, size_t n, Socket& s, int* taken = nullptr) {
     if (n == 0 || n >= block.size()) return false;
     const bool synth = block[0].compare(0, 6, "synth ") == 0;
-    if (!synth && Compiler::partName(block[0]).empty()) return false;
+    const bool scene = block[0].compare(0, 6, "scene ") == 0 && Compiler::partName(block[0]).empty();
+    if (!synth && !scene && Compiler::partName(block[0]).empty()) return false;
     auto cut = [&](size_t i) { return block[i].substr(0, Compiler::comment(block[i])); };
+    if (scene) {                               // only what is under a part, not the parts
+        size_t parts = std::string::npos;
+        for (size_t i = 1; i < block.size() && parts == std::string::npos; i++) parts = cut(i).find_first_not_of(' ');
+        if (cut(n).find_first_not_of(' ') == parts) return false;
+    }
     const std::string l = cut(n);
     s = {};
     s.line = int(n);

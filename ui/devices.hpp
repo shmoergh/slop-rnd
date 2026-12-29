@@ -110,7 +110,10 @@ inline void App::readDevice(size_t i) {
     std::vector<KeyPress> all;
     while ((n = read(d.fd, events, sizeof events)) > 0)
         for (size_t k = 0; k < size_t(n) / sizeof(input_event); k++) {
-            if (events[k].type == EV_KEY) all.push_back(d.keys.read(events[k].code, events[k].value));
+            if (events[k].type == EV_KEY) {
+                all.push_back(d.keys.read(events[k].code, events[k].value));
+                all.back().at = double(events[k].time.tv_sec) + double(events[k].time.tv_usec) / 1e6;
+            }
             else if (events[k].type == EV_SYN && events[k].code == SYN_DROPPED) d.keys.forget();
         }
     if (n == 0 || (errno != EAGAIN && errno != EINTR)) {       // pulled out, with keys down perhaps
@@ -120,6 +123,31 @@ inline void App::readDevice(size_t i) {
         while (!keysDown.empty()) letGo(keysDown.begin()->first);
     }
     for (const KeyPress& k : all) keyPressed(k);
+}
+
+// The volume knob of a keyboard turns any of ours that has a job, from where it is.
+// Pressing it goes on to the next one, and so does a finger on one.
+inline bool App::volumeKnob(const KeyPress& k) {
+    if (k.code != KeyPress::MUTE && k.code != KeyPress::QUIETER && k.code != KeyPress::LOUDER) return false;
+    if (!k.down || (k.repeat && k.code == KeyPress::MUTE)) return true;
+    skipAnimation();
+    const std::vector<Job> all = jobs();
+    std::set<int> used;
+    for (const Job& j : all) used.insert(j.knob);
+    if (used.empty()) { say(U"no knob has a job yet. Pull a line from a square"); return true; }
+    const bool first = !used.count(chosenKnob);
+    if (first) chosenKnob = *used.begin();
+    if (k.code == KeyPress::MUTE) {
+        if (!first) {
+            auto next = used.upper_bound(chosenKnob);
+            chosenKnob = next == used.end() ? *used.begin() : *next;
+        }
+        turnedAt[size_t(chosenKnob)] = now() + 0.8;            // it lights up for a while
+        for (const Job& j : all)
+            if (j.knob == chosenKnob) { say(U"knob " + decode(std::to_string(chosenKnob)) + U": " + decode(j.word) + U" of " + decode(j.part)); break; }
+    } else turnKnob(chosenKnob, std::clamp(knobs.at(chosenKnob) + clicks.read(k.at, k.code == KeyPress::LOUDER, k.shift), 0.0, 1.0));
+    if (view != SCENES_VIEW) view = KNOBS_VIEW;                // the pads stay in reach
+    return true;
 }
 
 // A new knob of a controller becomes the next of ours. To choose, keep a
@@ -139,6 +167,6 @@ inline void App::controlTurned(int control, double place) {
             saveSettings();
         }
     }
-    view = KNOBS_VIEW;
+    if (view != SCENES_VIEW) view = KNOBS_VIEW;
     turnKnob(atoi(settings[name].c_str()), place);
 }

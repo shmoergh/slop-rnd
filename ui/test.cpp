@@ -189,6 +189,10 @@ static void testKeyboard() {
         }
         return encode(out);
     };
+    Clicks clicks;
+    std::string far;
+    for (double at : {1.0, 2.0, 2.06, 2.08}) far += show(clicks.read(at, at < 2.07, false)) + " ";
+    same(far + show(clicks.read(2.09, true, true)), "0.0125 0.0125 0.025 -0.04 0.0025", "clicks of a volume knob");
     for (auto& l : layouts())
         for (const Text& t : {l.second.base, l.second.shift, l.second.alt}) same(std::to_string(t.size()), "48", "keys of " + l.first);
     same(type("us", "30 +42 30 9 10 -42 26 27 43 12"), "aA*([]\\-", "us");
@@ -480,6 +484,8 @@ static void testSockets() {
     for (const char* l : {"  slice 4 0 2", "  cut 1", "  vowel a", "  reverse", "  notes 0 2", "  gain", ""}) same(inPart(l), "no", std::string("no knob on") + l);
     same(plug({"a: bd"}, 0), "no", "not on the name");
     same(plug({"key 5 hold", "  hurry 2"}, 1), "no", "not in a key");
+    same(plug({"scene a", "  gain", "    lpf 400"}, 2), "    lpf knob 2 50 to 10000 at 400", "in a scene");
+    same(plug({"scene a", "  gain", "    lpf 400"}, 1), "no", "but not on a part in it");
     const std::vector<std::string> synth = {"synth x", "  saw", "  lpf 700 follow env .4 # low", "    res .2", "    slope soft", "  env", "    decay .3", "  out .8"};
     const char* const with[] = {"  saw knob 2 at .8", "  lpf knob 2 30 to 16000 at 700 follow env .4 # low", "    res knob 2 at .2", "no", "no", "    decay knob 2 .005 to 4 at .3", "  out knob 2 at .8"};
     for (size_t i = 1; i < synth.size(); i++) same(plug(synth, i), with[i - 1], "a knob on" + synth[i]);

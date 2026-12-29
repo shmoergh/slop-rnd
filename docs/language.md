@@ -145,6 +145,9 @@ bass
 - Turn them on the screen, under `knobs`, or with any USB MIDI controller. The
   first real knob you turn becomes knob 1, the next one knob 2. To choose, keep a
   finger on a knob or its square on the screen and turn the real one.
+- The volume knob of a keyboard works as well: it turns one knob at a time, the one
+  with a line under its number. Press it for the next knob that has a job, or tap
+  that knob on the screen. Quick turns go further, and with Shift the steps are small.
 - `200 to 4000` is how far it goes. Without it, from 0 to 1. Ends that are far apart
   go by ratio, as ears do.
 - Where it was left is written behind it: `lpf knob 1 200 to 4000 at 900`. Change

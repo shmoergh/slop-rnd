@@ -110,6 +110,7 @@ inline size_t App::key(const string& s) {
 
 // From a keyboard of its own, see keyboard.hpp.
 inline void App::keyPressed(const KeyPress& k) {
+    if (volumeKnob(k)) return;
     if (const int f = k.function()) {
         if (!k.repeat && f > 1) playKey(f, k.down);
         else if (f == 1 && k.down && !k.repeat) say(U"help for each word comes with the first mission");
@@ -238,6 +239,7 @@ inline void App::fingerFrame() {
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
             heldKnob = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + 1;
             dragAmount = knobs.at(heldKnob);
+            if (connected(heldKnob)) chosenKnob = heldKnob;
             return;
         }
         Block b;

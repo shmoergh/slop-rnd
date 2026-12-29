@@ -11,16 +11,32 @@
 inline std::vector<App::Job> App::jobs(int from, int to) const {
     std::vector<Job> all;
     string part;
+    size_t inScene = 0;                       // how far its parts are indented
+    bool scene = false;
     for (int i = 0; i <= std::min(to, int(lines.size()) - 1); i++) {
         const Text& l = lines[i];
         if (l.empty()) continue;
-        if (l[0] != U' ') { part = partOf(l); if (part.empty()) part = synthOf(l); }
+        if (l[0] != U' ') {
+            part = partOf(l);
+            if (part.empty()) part = synthOf(l);
+            scene = !sceneOf(l).empty();
+            inScene = 0;
+        }
+        size_t word = std::min(l.find_first_not_of(U' '), l.size());
+        if (scene && word && word < l.size() && l[word] != U'#') {
+            if (!inScene) inScene = word;
+            if (word == inScene) {             // the names of parts, and perhaps a setting after a colon
+                part = plain(l.substr(word, l.find_first_of(U" :", word) - word));
+                word = std::min(l.find(U':', word), l.size());
+                word = std::min(l.find_first_not_of(U' ', std::min(word + 1, l.size())), l.size());
+            }
+        }
         if (i < from || part.empty() || l.find(U"knob") == Text::npos) continue;
         string s = plain(l);
         s.resize(Compiler::comment(s));
         KnobText k;
         if (!findKnob(s, k) || !k.wrong.empty()) continue;
-        const size_t word = s.find_first_not_of(' ');
+        if (word >= s.size()) continue;
         all.push_back({k.knob, i, part, l[0] == U' ' ? s.substr(word, s.find(' ', word) - word) : "sound", k});
     }
     return all;
@@ -247,7 +263,7 @@ inline void App::drawTurned() {
         const Job* first = nullptr;
         int more = -1;
         for (const Job& j : all) if (j.knob == k) { if (!first) first = &j; more++; }
-        screen.put(c, r, char32_t('0' + k), first ? BRIGHT : DIM, first != nullptr, k == heldKnob);
+        screen.put(c, r, char32_t('0' + k), first ? BRIGHT : DIM, first != nullptr, k == heldKnob || k == chosenKnob);
         if (!first) { drawNoDial(c, r); continue; }
         const Text value = decode(writeNumber(first->text.range.value(knobs.at(k))));
         Text word = decode(first->word);

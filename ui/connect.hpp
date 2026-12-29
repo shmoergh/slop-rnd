@@ -36,6 +36,7 @@ inline bool App::squareFinger() {
             return true;
         }
         tapped = pulling ? 0 : square;
+        if (!pulling) chosenKnob = square;
         tappedAt = now();
         return true;
     }
@@ -219,6 +220,7 @@ inline void App::drawSquares() {
         const int y = squareY(k) - SQUARE / 2;
         screen.box(SQUARE_X, y, SQUARE, SQUARE, on ? PALETTE[bright ? BRIGHT : AMBER] : FAINT);
         screen.letter(SQUARE_X + (SQUARE - screen.cw) / 2, y + (SQUARE - screen.ch) / 2, char32_t('0' + k), on ? BACK : PALETTE[DIM], true);
+        if (on && k == chosenKnob) screen.box(SQUARE_X + 14, y + 40, SQUARE - 28, 3, BACK);
     }
 }
 
