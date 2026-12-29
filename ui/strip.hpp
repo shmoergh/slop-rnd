@@ -305,11 +305,13 @@ inline void App::drawStrip() {
     const int top = screen.oy + 2 * screen.ch, y = STRIP - top;
     if (!strip.width) strip.resize(screen.cols * screen.cw, 2 * screen.ch);
     strip.fill(0, 0, strip.width, strip.height, BACK);
+    hatch([&](int i, int j) { strip.fill(i - screen.ox, j - top, 1, 1, HATCH); }, screen.ox, top, strip.width, strip.height);
     const std::vector<Tile> all = tiles();
     const bool stopped = playing.empty() || player.state() == Player::STOPPED;
     const int over = grip.kind == Grip::NAME && finger.moved ? tileAt(finger.x, finger.y) : grip.kind == Grip::TILE ? grip.tile : -1;
     for (int i = 0; i < int(all.size()); i++) {
         const Tile& t = all[size_t(i)];
+        strip.fill(t.x, y, t.w, HIGH, BACK);
         if (t.scene.empty()) {
             strip.corners(t.x, y, t.w, HIGH, 8, 2, PALETTE[i == over ? BRIGHT : DIM]);
             screen.text(strip, t.x + (all.size() > 1 ? 17 : 14), y + 6, all.size() > 1 ? U"+" : U"+ scene", i == over ? BRIGHT : AMBER);

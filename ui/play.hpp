@@ -198,11 +198,11 @@ inline void App::begin() {
     started = true;
     std::vector<Text> blocks;
     blocks.swap(waiting);
-    foldAt = now() + 0.6;
+    foldAt = std::max(now() + 0.6, panelSince + 1.2);           // the build-up is seen, however fast the sound was
     if (chime && blocks.empty()) {
         chimeRun = ++runs;
-        player.play("chime", Compiler::compile({"chime: arpy:0 arpy:2 arpy:4", "  gain .9"}).pattern, chimeRun, true);
-        foldAt = now() + 2.5;             // moved when the notes are known
+        player.play("chime", Compiler::compile({"chime: bing", "  orbit 10", "  room .25", "  size .8", "  delay .7", "  delaytime .42", "  delayfeedback .7"}).pattern, chimeRun, true);
+        foldAt = std::max(foldAt, now() + 2.5);             // moved when the notes are known
     }
     Block b;                              // the tempo and the synths count from the start
     for (int i = 0; i < int(lines.size()); i++)
@@ -373,7 +373,7 @@ inline void App::backToSafety() {
 
 inline void App::hearLights() {
     for (const Light& light : player.lights()) {
-        if (light.run == chimeRun && panel) foldAt = light.start + 0.4;
+        if (light.run == chimeRun && panel) foldAt = std::max(light.start + 0.4, panelSince + 1.2);
         if (lights.size() < 2000) lights.push_back(light);
         if (page == SOUND_PAGE && !draft.part.empty() && light.part == draft.part && hits.size() < 1000)
             hits.push_back({patch.name, light.start, light.end - light.start, 0, player.tempo() / 240, light.keys});

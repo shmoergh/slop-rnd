@@ -160,7 +160,7 @@ inline bool App::rowOf(int at, size_t column, int& row, int& left) const {
 }
 
 inline void App::drawSquares() {
-    const int top = screen.oy + TOP * screen.ch, bottom = screen.oy + codeBottom() * screen.ch;
+    const int top = screen.oy + TOP * screen.ch, bottom = panel ? screen.oy + codeBottom() * screen.ch : closingLine();
     auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
     auto small = [this](int x, int y, const string& s, uint32_t c, bool bold) { screen.small(x, y, s, c, bold); };
     auto around = [&](int row, int column, size_t size, int arm, int thick, Colour c) {
@@ -171,7 +171,7 @@ inline void App::drawSquares() {
         int row, left;
         if (!rowOf(at, from, row, left)) return;
         const int right = left + int(to - from);
-        const bool seen = row >= TOP && row < codeBottom();
+        const bool seen = row >= TOP && row < codeBottom() + !panel;
         if (seen && connected) for (int c = left; c < right; c++) {
             Cell& cell = screen.at(c, row);
             cell.colour = light;

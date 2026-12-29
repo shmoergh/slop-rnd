@@ -168,6 +168,16 @@ var build = { |name, modules|
 	}).add
 };
 
+// The bing that says that the sound is up: a small bell. Its echoes come from
+// SuperDirt's delay, see begin() in ui/play.hpp.
+SynthDef(\bing, { |out, pan = 0|
+	var sound = [[1, 0.5, 2.6], [2, 0.16, 1.5], [2.76, 0.1, 0.7], [5.4, 0.05, 0.25]].collect { |p|
+		SinOsc.ar(1046.5 * p[0], 0, p[1] * EnvGen.kr(Env.perc(0.002, p[2], 1, -5)))
+	}.sum;
+	Line.kr(0, 0, 2.7, doneAction: 2);
+	OffsetOut.ar(out, DirtPan.ar(sound, dirt.numChannels, pan))
+}).add;
+
 OSCdef(\slop2Synth, { |msg|
 	var name = msg[1], started = Main.elapsedTime;
 	try {

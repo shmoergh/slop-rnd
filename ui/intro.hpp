@@ -4,11 +4,34 @@
 
 #include "app.hpp"
 
+// ---- the ripple
+
+// A drop falls into the middle of the dark screen. The rings are made of big
+// pixels in our few colours, and what is between two of them is dithered.
+inline void App::drawRipple() {
+    constexpr int DOT = 5;
+    static const int BAYER[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+                                    {3, 35, 11, 43, 1, 33, 9, 41}, {51, 19, 59, 27, 49, 17, 57, 25}, {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+    const uint32_t steps[] = {BACK, FAINT, PALETTE[DIM], PALETTE[AMBER], PALETTE[BRIGHT]};
+    if (!pond.width) pond.resize(screen.wide(), screen.tall());
+    const double t = drawn - (rippleUntil - RIPPLE), wide = pond.width / 2.0 / DOT, tall = pond.height / 2.0 / DOT;
+    const double front = std::hypot(wide, tall) * 1.05 * std::pow(part(t, 0, RIPPLE * .8), .85), calm = 1 - part(t, RIPPLE * .55, RIPPLE * .45);
+    for (int j = 0; j * DOT < pond.height; j++)
+        for (int i = 0; i * DOT < pond.width; i++) {
+            const double behind = front - std::hypot(i + .5 - wide, j + .5 - tall);      // how long ago the first ring was here
+            double light = 0;
+            if (behind > 0) light = std::pow(.5 - .5 * std::cos(behind * 2 * M_PI / 24), 1.6) * std::exp(-behind / 60) * calm * 4.6;
+            const int step = std::clamp(int(light + (BAYER[j % 8][i % 8] + .5) / 64), 0, 4);
+            pond.fill(i * DOT, j * DOT, DOT, DOT, steps[step]);
+        }
+    screen.whole(pond);
+}
+
 // ---- the build-up
 
 inline bool App::animating() const {
     if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved) || (scanning && (!lights.empty() || now() - heard.start < 3 || outlining.valid() || drawn - *std::max_element(padAt.begin(), padAt.end()) < AFTERGLOW)))) return true;
-    return intro || panel || (loading && page == FILES_PAGE) || (cueing && page == CODE_PAGE) || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
+    return drawn < rippleUntil || intro || panel || (loading && page == FILES_PAGE) || (cueing && page == CODE_PAGE) || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
 }
 
 // Hides the text that the line has not reached yet. The bars see to themselves.

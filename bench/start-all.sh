@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the UI (which plays the patterns) and the audio on the WM8960 HAT. The UI plays
-# three notes when everything is ready. Logs seconds since the kernel started
+# one long bing when everything is ready. Logs seconds since the kernel started
 # to ~/logs/startup.csv (date, begin, sound ready, first picture). slop2.service
 # runs this at power-on, see 07-ui.sh.
 set -euo pipefail

@@ -112,14 +112,20 @@ public:
 
     void run() {
         double lastFull = 0, lastPoll = 0;
+        bool first = true;
+        introSince = panelSince = rippleUntil = now() + RIPPLE;
         while (!quit) {
             drawn = now();
             hold();
-            draw();
-            bool full = now() - lastFull > 2;   // repairs anything drawn over us
-            screen.flush(full);
-            if (lastFull == 0) stampFirstPicture();
-            if (full) lastFull = now();
+            if (drawn < rippleUntil) drawRipple();
+            else {
+                draw();
+                bool full = now() - lastFull > 2;   // repairs anything drawn over us
+                screen.flush(full);
+                if (full) lastFull = now();
+            }
+            if (first) stampFirstPicture();
+            first = false;
 
             std::vector<pollfd> fds = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
             for (const Device& d : devices) fds.push_back({d.fd, POLLIN, 0});
@@ -176,6 +182,10 @@ private:
     // while a panel in place of the knobs draws waves as far as things have
     // loaded. The waves jump with the first notes, then the knobs take over.
     static constexpr double SWEEP = 0.8, FOLD = 0.25, KNOBS_IN = 0.7;
+    static constexpr double RIPPLE = 1.5;     // how long the ripple at the start takes, before the build-up
+    double rippleUntil = 0;
+    Canvas pond;
+    void drawRipple();
     double introSince = now(), panelSince = now(), knobsSince = 0, foldAt = 1e18, progress = 0;
     bool intro = true, panel = true;
     int chimeRun = 0, audioRate = 0;
@@ -299,10 +309,10 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    static constexpr int PANEL_TABS = 22;      // where their names start
-    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, SCENES_VIEW, GLOBAL_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 30;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, GLOBAL_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
-    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"scenes", U"global"};
+    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"global"};
     static int panelTab(int i) { int at = PANEL_TABS; for (int k = 0; k < i; k++) at += int(Text(PANEL_NAMES[k]).size()) + 2; return at; }
 
     // ---- everything together, see global.hpp
@@ -403,7 +413,6 @@ private:
         double since = 0;
     };
     std::unique_ptr<Cueing> cueing;
-    struct Pad { string scene; int line, key, x, y, w, h; };
 
     static string sceneOf(const Text& t);
     std::vector<std::pair<string, int>> sceneList() const;     // and the line where each starts
@@ -412,13 +421,6 @@ private:
     void startScene(const Text& t, const Program& p);
     void enterScene();
     double cueAmount() const;
-    std::vector<Pad> pads();
-    bool padsShown() const {
-        Block b;
-        return view == SCENES_VIEW || (view == PART && here(b) && !sceneOf(lines[size_t(b.first)]).empty());
-    }
-    void tapPad(int x, int y);
-    void drawPads();
 
     // ---- the squares at the right, each next to a knob
 

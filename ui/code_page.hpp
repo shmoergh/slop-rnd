@@ -19,6 +19,7 @@ inline void App::undo(bool again) {
 // Nobody has to wait for an animation: any key or touch ends it.
 inline void App::skipAnimation() {
     intro = false;
+    rippleUntil = 0;
     if (started && panel) foldAt = std::min(foldAt, now());
 }
 
@@ -282,11 +283,6 @@ inline void App::fingerFrame() {
             else playKey(touchedKey, true);
             return;
         }
-        if (!panel && row > knobTop() && padsShown()) {
-            finger.ours = false;
-            tapPad(finger.x, finger.y);
-            return;
-        }
         if (!panel && row > knobTop() && globalShown()) { touchGlobal(row, column); return; }
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
             heldKnob = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + 1;
@@ -505,6 +501,8 @@ inline void App::closeCode() {
     if (!panel) {
         fill(0, y, 2 * screen.ox + screen.cols * screen.cw, screen.oy + (codeBottom() + 1) * screen.ch - y, BACK);
         fill(0, y, 2 * screen.ox + screen.cols * screen.cw, 2, PALETTE[DIM]);
+        const int end = std::min(screen.oy + (knobTop() + 1) * screen.ch + 5, screen.oy + buttonTop() * screen.ch);
+        hatch([this](int i, int j) { screen.behind(i, j, 1, 1, HATCH); }, 0, y + 2, 2 * screen.ox + screen.cols * screen.cw, end - y - 2);
     }
     if (now() >= hintUntil) return;
     const string says = upper(plain(hint)).substr(0, 92);

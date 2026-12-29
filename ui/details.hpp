@@ -66,6 +66,13 @@ template <class Fill> void stripes(const Fill& fill, int x, int y, int w, int h,
         }
 }
 
+// A very faint cross-hatch that sets a bar apart. It goes by the place on the
+// screen, so that pieces of it fit together.
+static const uint32_t HATCH = blend(BACK, FAINT, .5);
+template <class Dot> void hatch(const Dot& dot, int x, int y, int w, int h) {
+    for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) if ((i + j) % 6 == 0 || (i - j + 6000) % 6 == 0) dot(i, j);
+}
+
 // Dark letters on a plate with one corner cut off. "small" writes 8 x 16 letters.
 static int plateWidth(const std::string& s) { return int(s.size()) * 8 + 10; }
 template <class Fill, class Small> void plate(const Fill& fill, const Small& small, int x, int y, const std::string& s, uint32_t colour, uint32_t ink = BACK) {

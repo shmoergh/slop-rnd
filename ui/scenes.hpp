@@ -110,59 +110,6 @@ inline void App::enterScene() {
     since = player.bar();
 }
 
-// ---- the pads: one for each scene
-
-inline std::vector<App::Pad> App::pads() {
-    std::vector<Pad> all;
-    std::vector<std::pair<string, int>> scenes = sceneList();
-    if (scenes.size() > 12) scenes.resize(12);
-    const int rows = std::max(1, (int(scenes.size()) + 3) / 4), GAP = 8, HIGH = 164;
-    const int high = std::min((HIGH - GAP * (rows - 1)) / rows, 78);
-    const auto keys = programmed();
-    for (int i = 0; i < int(scenes.size()); i++) {
-        Pad p{scenes[size_t(i)].first, scenes[size_t(i)].second, 0, screen.ox + (LEFT + i % 4 * 14) * screen.cw - 8,
-              screen.oy + (knobTop() + 2) * screen.ch - 10 + i / 4 * (high + GAP), 13 * screen.cw + 6, high};
-        for (auto& k : keys) if (!p.key && k.second.key && k.second.key->action == "scene" && k.second.key->part == p.scene) p.key = k.first;
-        all.push_back(p);
-    }
-    return all;
-}
-
-inline void App::tapPad(int x, int y) {
-    for (const Pad& p : pads()) if (x >= p.x - 4 && x < p.x + p.w + 4 && y >= p.y - 4 && y < p.y + p.h + 4) { goScene(p.line); return; }
-}
-
-inline void App::drawPads() {
-    const std::vector<Pad> all = pads();
-    const int top = knobTop();
-    if (all.empty()) {
-        screen.text(LEFT, top + 2, U"No scenes yet. Write one, with the parts that", AMBER);
-        screen.text(LEFT, top + 3, U"play in it, and it gets a pad here and a key:", AMBER);
-        screen.text(LEFT + 2, top + 5, U"scene intro", BRIGHT);
-        screen.text(LEFT + 4, top + 6, U"hats", BRIGHT);
-        return;
-    }
-    const bool stopped = playing.empty() || player.state() == Player::STOPPED;
-    for (const Pad& p : all) {
-        const bool here = p.scene == scene && !stopped, next = cueing && cueing->scene == p.scene;
-        const uint32_t ink = here ? BACK : PALETTE[next ? BRIGHT : AMBER], edge = here || next ? PALETTE[BRIGHT] : PALETTE[DIM];
-        if (here) screen.box(p.x, p.y, p.w, p.h, PALETTE[AMBER]);
-        else {
-            screen.box(p.x, p.y, p.w, 1, edge);
-            screen.box(p.x, p.y + p.h - 1, p.w, 1, edge);
-            screen.box(p.x, p.y, 1, p.h, edge);
-            screen.box(p.x + p.w - 1, p.y, 1, p.h, edge);
-        }
-        if (next) screen.box(p.x, p.y + p.h - 6, int(p.w * cueAmount()), 6, here ? BACK : PALETTE[BRIGHT]);
-        const string key = p.key ? "F" + std::to_string(p.key) : "";
-        const int room = p.w - 20 - (key.empty() ? 0 : 8 * int(key.size()) + 6), y = p.y + (p.h - screen.ch) / 2;
-        if (int(p.scene.size()) * screen.cw <= room)
-            for (size_t i = 0; i < p.scene.size(); i++) screen.letter(p.x + 10 + int(i) * screen.cw, y, char32_t(p.scene[i]), ink, here || next);
-        else screen.small(p.x + 10, y + 7, p.scene.substr(0, size_t(room / 8)), ink, here);
-        screen.small(p.x + p.w - 9 - 8 * int(key.size()), y + 7, key, here ? BACK : PALETTE[DIM], here);
-    }
-}
-
 // How far the way to the next scene is, from 0 to 1.
 inline double App::cueAmount() const {
     const double due = player.cueDue();

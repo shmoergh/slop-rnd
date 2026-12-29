@@ -154,7 +154,7 @@ inline bool App::volumeKnob(const KeyPress& k) {
         for (const Job& j : all)
             if (j.knob == chosenKnob) { say(U"knob " + decode(std::to_string(chosenKnob)) + U": " + decode(j.word) + U" of " + decode(j.part)); break; }
     } else turnKnob(chosenKnob, std::clamp(knobs.at(chosenKnob) + clicks.read(k.at, k.code == KeyPress::LOUDER, k.shift), 0.0, 1.0));
-    if (view != SCENES_VIEW) view = KNOBS_VIEW;                // the pads stay in reach
+    view = KNOBS_VIEW;
     return true;
 }
 
@@ -175,6 +175,6 @@ inline void App::controlTurned(int control, double place) {
             saveSettings();
         }
     }
-    if (view != SCENES_VIEW) view = KNOBS_VIEW;
+    view = KNOBS_VIEW;
     turnKnob(atoi(settings[name].c_str()), place);
 }

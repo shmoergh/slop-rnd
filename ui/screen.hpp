@@ -214,6 +214,9 @@ public:
         show(canvas, 0, y, strips[top]);
     }
 
+    // A canvas on the whole screen, over everything. What comes after it has to draw it all.
+    void whole(const Canvas& canvas) { show(canvas, 0, 0, everything); }
+
     // Shows a canvas in place of the text from a row on, until uncover(). There can be two.
     void cover(const Canvas& canvas, int row, int which = 0) {
         Cover& c = covers[which];
@@ -323,6 +326,7 @@ private:
     uint32_t* pixels;
     int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines
     struct Cover { int from = 0, to = 0; Shown was; } covers[2];
+    Shown everything;
     Shown strips[2];                          // the canvases on the screen
     std::vector<uint32_t> edge, shownEdge;    // left of the text, by height
     std::vector<Cell> cells, shown;

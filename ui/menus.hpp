@@ -28,6 +28,8 @@ inline void App::drawHeader() {
     auto x = [&](int column) { return screen.ox + column * screen.cw; };
     header.fill(0, 0, header.width, header.height, BACK);
 
+    if (page == CODE_PAGE) hatch([this](int i, int j) { header.fill(i, j, 1, 1, HATCH); }, 0, BAR, header.width, header.height - BAR);
+
     const Text tabs[] = {U"code", U"library"};
     const int here = page == FILES_PAGE || page == LIBRARY_PAGE || (page == SOUND_PAGE && scanning), from = x(TABS[here]), size = int(tabs[here].size()) * screen.cw;
     shine(header, from - 2, BAR, size + 4, 4, 0.5, BAR);
