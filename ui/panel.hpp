@@ -223,16 +223,16 @@ inline void App::drawPanelTabs() {
     const int x = screen.ox + (PANEL_TABS - 4) * screen.cw, y = screen.oy + knobTop() * screen.ch + 9;
     for (int j = 0; j < 10; j++) for (int side : {-1, 1}) screen.box(x + 14 + side * (panelOn() ? 9 - j : j) - (side < 0), y + j, 3, 1, PALETTE[AMBER]);
 
-    for (int i = 0; i < 4; i++) screen.text(panelTab(i), knobTop(), PANEL_NAMES[i], i == view && panelOn() ? BRIGHT : DIM, i == view && panelOn());
+    for (int i = 0; i < 5; i++) screen.text(panelTab(i), knobTop(), PANEL_NAMES[i], i == view && panelOn() ? BRIGHT : DIM, i == view && panelOn());
 }
 
 inline void App::drawKnobs(const Block* b) {
     const int top = knobTop();
     int from = LEFT;
     const string synth = b ? synthOf(lines[b->first]) : "";
-    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : globalShown() ? U"global" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
+    Text name = view == KNOBS_VIEW ? U"knobs" : view == KEYS_VIEW ? U"keys" : view == MIXER_VIEW ? U"mixer" : globalShown() ? U"global" : !b ? U"" : decode(synth.empty() ? partOf(blockText(*b)) : synth);
     if (name.empty() && b) name = decode(sceneOf(blockText(*b)));
-    if (name.size() > 18) name.resize(18);
+    if (name.size() > 12) name.resize(12);
     if (!name.empty()) {
         screen.text(LEFT, top, name, BRIGHT, true);
         from += int(name.size()) + 1;
@@ -242,6 +242,7 @@ inline void App::drawKnobs(const Block* b) {
     if (!panelOn()) return;
     if (view == KNOBS_VIEW) { drawTurned(); return; }
     if (view == KEYS_VIEW) { drawProgrammed(); return; }
+    if (view == MIXER_VIEW) { drawMixer(); return; }
     if (globalShown()) { drawGlobal(); return; }
     if (!synth.empty()) {
         screen.text(LEFT, top + 3, U"tap here to see its modules", AMBER);

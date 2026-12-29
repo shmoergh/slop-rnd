@@ -283,6 +283,7 @@ inline void App::fingerFrame() {
             else playKey(touchedKey, true);
             return;
         }
+        if (!panel && row > knobTop() && view == MIXER_VIEW) { touchMixer(); return; }
         if (!panel && row > knobTop() && globalShown()) { touchGlobal(row, column); return; }
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
             heldKnob = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + 1;
@@ -314,7 +315,8 @@ inline void App::fingerFrame() {
                 turnKnob(heldKnob, dragAmount + (finger.x - finger.x0) / 400.0);
             return;
         }
-        if (dragKnob == DIP) turnDip(dragAmount + (finger.x - finger.x0) / 400.0);
+        if (dragKnob == MIX) turnMix();
+        else if (dragKnob == DIP) turnDip(dragAmount + (finger.x - finger.x0) / 400.0);
         else if (dragKnob >= int(KNOBS.size())) turnGlobal(dragKnob - int(KNOBS.size()), dragAmount + (finger.x - finger.x0) / 400.0);
         else if (dragKnob >= 0) turn(dragKnob, dragAmount + (finger.x - finger.x0) / 400.0);
         else if ((finger.y0 - screen.oy) / screen.ch <= codeBottom()) {
@@ -347,6 +349,7 @@ inline void App::fingerFrame() {
         Block b;
         if (!finger.moved && dragKnob < 0 && row >= knobTop() && here(b) && !synthOf(lines[b.first]).empty()) wantSound = true;
         else if (!finger.moved && dragKnob < 0) tap(row, column);
+        if (dragKnob == MIX) runMix();
         dragKnob = -1;
     }
 }

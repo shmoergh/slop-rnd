@@ -27,7 +27,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `order.hpp` | Which sound belongs to which part, who plays in a scene, and changing that in the text |
 | `patterns.hpp` | The beats, melodies and sounds of the library, the four moves, steps to tap |
 | `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
-| `code_page.hpp` `panel.hpp` `scenes.hpp` `global.hpp` | The code, and the part, knobs, keys and everything together under it |
+| `code_page.hpp` `panel.hpp` `scenes.hpp` `mixer.hpp` `global.hpp` | The code, and the part, knobs, keys, mixer and everything together under it |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `library_page.hpp` | The library, and trying things in the piece |
@@ -110,7 +110,7 @@ instead, hold it down for some seconds.
 | Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
-| Tap `part`, `knobs`, `keys` or `global` | What the panel under the code shows |
+| Tap `part`, `knobs`, `keys`, `mixer` or `global` | What the panel under the code shows |
 | Tap the arrow next to them | Hide the panel, so that there is room for more code, or bring it back |
 | Tap a scene in the strip | It starts at the next bar |
 | Tap `+` in the strip | A new scene, with the parts that play now |
@@ -120,6 +120,8 @@ instead, hold it down for some seconds.
 | Hold a finger on a scene, the name of a part or a sound | What can be done with it: `copy`, `edit`, `sound`, `remove`, `tidy` |
 | Slide `compress`, `low`, `mid` or `high` under `global` | Changes [everything together](../docs/language.md#everything-together), and writes it into the code |
 | Tap a part under `global` | The others dip when it plays. Again: no more |
+| Slide a fader up or down under `mixer` | How loud that part is, for the first sixteen parts. It writes `gain` into its code, or `gain * .8` under one that is a pattern |
+| Tap `M` or `S` under a fader | Mutes that part, or plays it alone. Again: as before |
 | Slide `release` under `global` | How long the dip is |
 | Tap the loudness under `global` | Puts out `TOO LOUD`, which stays lit until then |
 

@@ -617,6 +617,19 @@ static void testLoudness() {
     std::string rest;
     for (const Text& l : withSidechain(withoutSidechain(part, true), U".5")) rest += encode(l) + "/";
     same(rest, "bass/    notes 0/    gain .8/    # sidechain .5/    sidechain .5/", "another part leads");
+    auto fader = [](const std::vector<Text>& code, double v) {
+        int added;
+        std::string all;
+        for (const Text& l : withLoudness(code, v, added)) all += encode(l) + "/";
+        return all + std::to_string(added);
+    };
+    same(fader({U"kick: bd*4"}, .8), "kick: bd*4/  gain .8/1", "a fader without a gain");
+    same(fader({U"bass", U"    notes 0", U"    sidechain control", U"        release .2"}, .5), "bass/    notes 0/    sidechain control/        release .2/    gain .5/4", "and after other lines");
+    same(fader({U"a: bd", U"  gain 1.1  # loud", U"  pan .2"}, .9), "a: bd/  gain .9  # loud/  pan .2/-1", "a number");
+    same(fader({U"a: bd", U"  gain [.9 .7]*4", U"  pan .2"}, .5), "a: bd/  gain [.9 .7]*4/  gain * .5/  pan .2/2", "a pattern keeps its shape");
+    same(fader({U"a: bd", U"  gain [.9 .7]*4", U"  gain * .5"}, .6), "a: bd/  gain [.9 .7]*4/  gain * .6/-1", "the second time");
+    same(fader({U"a: bd", U"  every 2", U"    gain .1", U"  # gain .3"}, .6), "a: bd/  every 2/    gain .1/  # gain .3/  gain .6/4", "not what is inside or switched off");
+    same(fader({U"a: bd", U"  gain knob 1 0 to 1.5 at 1"}, .6), "a: bd/  gain knob 1 0 to 1.5 at 1/-1", "a knob stays");
     same(std::to_string(sidechainLine(part, true)) + " " + std::to_string(sidechainLine(part, false)) + " " + std::to_string(sidechainLine(part, false, true)), "2 -1 5", "where it is written");
 }
 

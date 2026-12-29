@@ -53,6 +53,57 @@ inline std::vector<SoundText> soundTexts(const std::vector<Text>& lines, int fir
     return all;
 }
 
+// ---- how loud a part is
+
+// What its fader moves: "gain .8", or "gain * .8" under a gain that is a pattern.
+struct Loudness {
+    enum Kind { NONE, NUMBER, KNOB, PATTERN } kind = NONE;
+    bool factor = false;
+    int line = -1;
+    size_t from = 0, to = 0;                   // of the number
+    double value = 1;
+};
+
+inline Loudness loudnessOf(const std::vector<Text>& part) {
+    Loudness is;
+    size_t indent = 0;
+    for (size_t i = 1; i < part.size(); i++) {
+        std::string l = plain(part[i]);
+        l.resize(Compiler::comment(l));
+        const size_t at = l.find_first_not_of(' ');
+        if (at == std::string::npos) continue;
+        if (!indent) indent = at;
+        const size_t gap = std::min(l.find(' ', at), l.size());
+        const std::string word = l.substr(at, gap - at);
+        if (at != indent || (word != "gain" && word != "volume" && word != "vol")) continue;
+        size_t from = l.find_first_not_of(' ', gap), to = l.find_last_not_of(' ') + 1;
+        if (from == std::string::npos || l[from] == '+' || l[from] == '-') continue;
+        const bool factor = l[from] == '*';
+        if (factor && (from = l.find_first_not_of(' ', from + 1)) == std::string::npos) continue;
+        const Atom a(l.substr(from, to - from));
+        KnobText t;
+        const Loudness::Kind kind = a.numeric ? Loudness::NUMBER : findKnob(l, t) && t.wrong.empty() ? Loudness::KNOB : Loudness::PATTERN;
+        if (factor && kind == Loudness::PATTERN) { is = {kind, false, int(i), from, to, 1}; continue; }
+        is = {kind, factor, int(i), from, to, a.numeric ? a.number : 1};     // a later one counts, whatever was before it
+    }
+    return is;
+}
+
+// The part with its fader somewhere else. "added" is where a line came in, or -1.
+inline std::vector<Text> withLoudness(std::vector<Text> part, double value, int& added) {
+    const Loudness is = loudnessOf(part);
+    const Text number = decode(writeNumber(value));
+    added = -1;
+    if (is.kind == Loudness::NUMBER) part[size_t(is.line)].replace(is.from, is.to - is.from, number);
+    else if (is.kind != Loudness::KNOB) {
+        size_t indent = 2, last = 0;
+        for (size_t i = part.size(); i-- > 1;) if (!blank(part[i])) { indent = part[i].find_first_not_of(U' '); if (!last) last = i; }
+        added = (is.kind == Loudness::PATTERN ? is.line : int(last)) + 1;
+        part.insert(part.begin() + added, Text(indent, U' ') + (is.kind == Loudness::PATTERN ? U"gain * " : U"gain ") + number);
+    }
+    return part;
+}
+
 // ---- which part makes the others dip
 
 // The line of a part with "sidechain" and what follows, or -1. Also one that is switched off, if asked.

@@ -309,11 +309,28 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    static constexpr int PANEL_TABS = 30;      // where their names start
-    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, GLOBAL_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 23;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, KEYS_VIEW, MIXER_VIEW, GLOBAL_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
-    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"global"};
+    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"keys", U"mixer", U"global"};
     static int panelTab(int i) { int at = PANEL_TABS; for (int k = 0; k < i; k++) at += int(Text(PANEL_NAMES[k]).size()) + 2; return at; }
+
+    // ---- the faders, see mixer.hpp
+
+    static constexpr int MIX = 101, FADERS = 16;
+    static constexpr double LOUDEST = 1.5;    // the top of a fader
+    struct Fader { string part; int line, x, w; };
+    string mixed;                             // the part whose fader the finger is on
+    int mixFrom = -1;
+    double mixStart = 1, mixRun = 0;
+    Text mixWas;                              // that part as it was run last
+    std::vector<Fader> faders() const;
+    int fadersTop() const { return screen.oy + (knobTop() + 1) * screen.ch + 12; }
+    double loudness(const Loudness& l, const std::vector<Text>& code) const;
+    void touchMixer();
+    void turnMix();
+    void runMix();
+    void drawMixer();
 
     // ---- everything together, see global.hpp
 
@@ -834,4 +851,5 @@ private:
 #include "files_page.hpp"
 #include "library_page.hpp"
 #include "global.hpp"
+#include "mixer.hpp"
 #include "intro.hpp"
