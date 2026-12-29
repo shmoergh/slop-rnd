@@ -36,7 +36,7 @@ inline bool App::squareFinger() {
             return true;
         }
         tapped = pulling ? 0 : square;
-        if (!pulling) chosenKnob = square;
+        if (!pulling && hasTestKnob()) chosenKnob = square;
         tappedAt = now();
         return true;
     }

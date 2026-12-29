@@ -61,6 +61,7 @@ inline char32_t signOf(const Layout& l, int code, bool shift, bool alt, bool cap
     return (letter && caps ? !shift : shift) ? l.shift[size_t(at)] : small;
 }
 
+// Only for testing, see volumeKnob in devices.hpp.
 // How far one click of a volume knob turns one of ours. Quick clicks go further, and
 // with shift they are small. Slowly it takes 80 clicks from end to end, quickly 25.
 class Clicks {

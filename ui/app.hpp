@@ -267,7 +267,7 @@ private:
 
     // ---- devices: the touchscreen, keyboards and controllers
 
-    struct Device { int fd; string path; bool midi; KeyReader keys; MidiReader knobs; };
+    struct Device { int fd; string path; bool midi; KeyReader keys; MidiReader knobs; bool testKnob = false; };
     std::vector<Device> devices;
     std::map<string, string> settings;        // "keyboard" -> "de", "midi 21" -> "3"
     std::set<string> seen;                    // what was looked at in /dev/input
@@ -279,8 +279,10 @@ private:
     void openDevices();
     void readDevice(size_t i);
     void controlTurned(int control, double place);
+    // Only for testing, until real knobs are connected: see volumeKnob in devices.hpp.
     bool volumeKnob(const KeyPress& k);
-    int chosenKnob = 0;                       // the one it turns
+    bool hasTestKnob() const { return std::any_of(devices.begin(), devices.end(), [](const Device& d) { return d.testKnob; }); }
+    int chosenKnob = 0;                       // the one it turns, 0 without such a keyboard
     Clicks clicks;
     bool hasKeyboard() const { return std::any_of(devices.begin(), devices.end(), [](const Device& d) { return !d.midi; }); }
 

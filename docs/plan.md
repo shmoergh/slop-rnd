@@ -23,7 +23,8 @@ That is about 16 evenings. At one or two a week it takes until about the end of 
 ### 1. Play it like an instrument
 
 **Built on 2026-12-26, waiting for your half an hour.** Knobs are heard after 9 ms, at
-worst 11. Not tried yet with a real USB keyboard and a real MIDI controller.
+worst 11. One real knob turned them on 2026-12-29: the volume knob of a Jedel KL81
+keyboard, only for testing. Not tried yet with a real MIDI controller.
 
 - **Me:** read an ordinary keyboard directly, because today's way can't see keys
   like Ctrl+Enter; typing from the Mac keeps working. Pause, stop, back to safety,

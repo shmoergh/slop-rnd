@@ -101,7 +101,9 @@ key 5 hold
 
 A `knob` in the code is drawn on the screen and turned by touch. A knob of any USB
 MIDI controller can take its place. Real knobs on the deck do the same later, so
-no piece has to change.
+no piece has to change. They are connected to the Pi or a Pico, never to the keyboard,
+which is only a keyboard. The volume knob of the Jedel KL81 stands in for them in
+tests, and that goes away again.
 
 ### The deck, after the software
 

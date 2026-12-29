@@ -51,6 +51,8 @@ inline void App::openDevices() {
         ioctl(fd, EVIOCGRAB, 1);               // or it would type into the console as well
         Device d{fd, path, false, {}, {}};
         if (settings.count("keyboard")) d.keys.layout = settings["keyboard"];
+        input_id id{};
+        d.testKnob = ioctl(fd, EVIOCGID, &id) >= 0 && id.vendor == 0x5566 && id.product == 0x0008;     // Jedel KL81
         devices.push_back(d);
     }
     if (dir) closedir(dir);
@@ -108,6 +110,7 @@ inline void App::readDevice(size_t i) {
     }
     input_event events[64];
     std::vector<KeyPress> all;
+    const bool testKnob = d.testKnob;
     while ((n = read(d.fd, events, sizeof events)) > 0)
         for (size_t k = 0; k < size_t(n) / sizeof(input_event); k++) {
             if (events[k].type == EV_KEY) {
@@ -121,12 +124,17 @@ inline void App::readDevice(size_t i) {
         seen.erase(d.path);
         devices.erase(devices.begin() + long(i));
         while (!keysDown.empty()) letGo(keysDown.begin()->first);
+        if (!hasTestKnob()) chosenKnob = 0;
     }
-    for (const KeyPress& k : all) keyPressed(k);
+    for (const KeyPress& k : all)
+        if (!testKnob || !volumeKnob(k)) keyPressed(k);
 }
 
-// The volume knob of a keyboard turns any of ours that has a job, from where it is.
-// Pressing it goes on to the next one, and so does a finger on one.
+// TEMPORARY. A keyboard is only a keyboard: the knobs of the instrument will be
+// connected to the Pi or a Pico. Until then the volume knob of one keyboard, the Jedel
+// KL81, stands in for them. It turns one that has a job, from where it is. Pressing it
+// goes on to the next, and so does a finger on one. To remove it, delete this, Clicks,
+// testKnob, hasTestKnob and chosenKnob.
 inline bool App::volumeKnob(const KeyPress& k) {
     if (k.code != KeyPress::MUTE && k.code != KeyPress::QUIETER && k.code != KeyPress::LOUDER) return false;
     if (!k.down || (k.repeat && k.code == KeyPress::MUTE)) return true;

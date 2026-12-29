@@ -66,9 +66,14 @@ the last minute; twice as high is four times as much.
 An opening bracket brings its closing one along, and goes around a selection.
 
 A USB keyboard can be plugged in at any time. Its layout is chosen by tapping
-`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. Its volume knob, if it has one, turns
-the [knobs](../docs/language.md#knobs). The layout and the knobs of MIDI
+`keyboard` under `keys`: `us`, `uk`, `de` or `hu`. The layout and the knobs of MIDI
 controllers are kept in `~/.config/slop2/settings`.
+
+A keyboard is only a keyboard: the knobs of the instrument will be connected to the Pi
+or a Pico. Until then, the volume knob of one keyboard, the Jedel KL81, stands in for
+them. It turns the knob with a line under its number, in small steps with Shift. Press
+it for the next one, or tap one on the screen. If it changes the keyboard's lights
+instead, hold it down for some seconds.
 
 | Touch | |
 | --- | --- |
