@@ -178,7 +178,7 @@ inline void App::drawSquares() {
             cell.inverse = true;
             cell.glow = NONE;
         }
-        const double y = std::clamp(screen.oy + (row + .5) * screen.ch, double(top), double(bottom));
+        const double y = screen.oy + (row + .5) * screen.ch;   // it still points there from beyond the edge
         screen.wire(SQUARE_X, squareY(knob), screen.ox + right * screen.cw + 7, y, thick, colour, top, bottom);
     };
     const std::vector<Job> all = jobs();

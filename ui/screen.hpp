@@ -154,7 +154,8 @@ public:
         const bool flat = std::fabs(x1 - x0) >= std::fabs(y1 - y0);
         if (flat ? x0 > x1 : y0 > y1) { std::swap(x0, x1); std::swap(y0, y1); }
         const double from = flat ? x0 : y0, to = flat ? x1 : y1, slope = to > from ? (flat ? y1 - y0 : x1 - x0) / (to - from) : 0;
-        for (int i = int(from); i < int(to); i++) {
+        const int first = flat ? int(from) : std::max(int(from), top), last = flat ? int(to) : std::min(int(to), bottom);
+        for (int i = first; i < last; i++) {
             const double middle = (flat ? y0 : x0) + (i + .5 - from) * slope, low = middle - thick / 2.0, high = middle + thick / 2.0;
             for (int j = int(std::floor(low)); j < high; j++) {          // soft at its edges
                 const double much = std::min(high, j + 1.0) - std::max(low, double(j));
