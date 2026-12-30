@@ -331,7 +331,7 @@ inline void App::drawStrip() {
         if (here && u && was != known.end() && was->second != blockText({u->first, u->last}))
             for (int j = 0; j < 12; j++) strip.fill(t.x + t.w - 12 + j, y + j, 12 - j, 1, BACK);
     }
-    if (intro) uncoverFromLeft(strip, part(drawn - introSince, .1, 0.35));
+    if (intro) uncoverFromLeft(strip, landing(part(drawn - introSince, .1, 0.45)));
     screen.cover(strip, 2, 1);
 }
 

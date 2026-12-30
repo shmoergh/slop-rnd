@@ -106,7 +106,7 @@ inline void App::drawMixer() {
         screen.small(f.x + f.w / 2 - 4 * int(name.size()), top, name, PALETTE[on && !muted ? BRIGHT : DIM], on && !muted);
 
         // The fader, with a mark at 1, where a part is as loud as it was made
-        const int y = top + FADER_Y, at = y + FADER_H - int(std::lround(std::clamp(value / LOUDEST, 0.0, 1.0) * FADER_H)), one = y + FADER_H - int(FADER_H / LOUDEST);
+        const int y = top + FADER_Y, at = y + FADER_H - int(std::lround(std::clamp(value / LOUDEST, 0.0, 1.0) * rise(int(&f - all.data())) * FADER_H)), one = y + FADER_H - int(FADER_H / LOUDEST);
         fill(middle - 9, one, 20, 1, PALETTE[DIM]);
         fill(middle, y, 2, FADER_H, FAINT);
         fill(middle, at, 2, y + FADER_H - at, PALETTE[on && !muted ? AMBER : DIM]);

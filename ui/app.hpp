@@ -14,6 +14,7 @@
 #include "sockets.hpp"
 #include "player.hpp"
 #include "scanner.hpp"
+#include "words.hpp"
 #include "shelf.hpp"
 
 #include <algorithm>
@@ -113,23 +114,26 @@ public:
     void run() {
         double lastFull = 0, lastPoll = 0;
         bool first = true;
-        introSince = panelSince = rippleUntil = now() + RIPPLE;
+        drawn = now();
+        introSince = panelSince = drawn + RIPPLE * .6;         // under the last rings
+        startRipple(drawn);
+        turnUntil = drawn + RIPPLE;
         while (!quit) {
             drawn = now();
             hold();
-            if (drawn < rippleUntil) drawRipple();
-            else {
-                draw();
-                bool full = now() - lastFull > 2;   // repairs anything drawn over us
-                screen.flush(full);
-                if (full) lastFull = now();
-            }
+            if (drawn >= turnUntil) screen.lift();
+            draw();
+            bool full = now() - lastFull > 2 && !moving();       // repairs anything drawn over us
+            screen.flush(full);
+            screen.present(full);
+            if (full) lastFull = now();
             if (first) stampFirstPicture();
             first = false;
 
             std::vector<pollfd> fds = {{0, POLLIN, 0}, {touch, POLLIN, 0}, {scsynth, POLLIN, 0}, {player.newsFrom(), POLLIN, 0}};
             for (const Device& d : devices) fds.push_back({d.fd, POLLIN, 0});
-            double until = now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
+            // Smooth while something short moves, but at least a third of the time is for the others
+            double until = moving() ? std::max(drawn + 1 / 60.0, now() + (now() - drawn) / 2) : now() + (dirtyKnob ? 0.03 : animating() ? 1 / 30.0 : now() < pressedUntil ? 0.08 : 0.25);
             if (grip.kind && finger.down && !finger.moved) until = std::min(until, std::max(grip.since + HOLD, now()) + .005);
             for (;;) {                              // news of notes to come needs no drawing yet
                 const double next = std::min(until, nextLight()), wait = std::max(std::min(next, nextQuestion()) - now(), 0.0);
@@ -181,11 +185,14 @@ private:
     // The build-up at the start: a line sweeps down and leaves the code behind,
     // while a panel in place of the knobs draws waves as far as things have
     // loaded. The waves jump with the first notes, then the knobs take over.
-    static constexpr double SWEEP = 0.8, FOLD = 0.25, KNOBS_IN = 0.7;
-    static constexpr double RIPPLE = 1.5;     // how long the ripple at the start takes, before the build-up
-    double rippleUntil = 0;
-    Canvas pond;
-    void drawRipple();
+    static constexpr double SWEEP = 0.9, FOLD = 0.35, KNOBS_IN = 0.7;
+    static constexpr double RIPPLE = 1.7;     // how long the ripple at the start takes. The build-up starts under it
+    static constexpr double TURN = 0.3, SLIDE = 0.22;      // another page, and the panel under the code
+    double turnUntil = 0, panelMoved = -1e9, progressAt = now();
+    int shownPage = 0;
+    void startRipple(double from);
+    void startTurn(bool fromRight);
+    double rise(int i) const { return landing(part(drawn, knobsSince + i * 0.04, KNOBS_IN - 0.32)); }       // dials come up one after another
     double introSince = now(), panelSince = now(), knobsSince = 0, foldAt = 1e18, progress = 0;
     bool intro = true, panel = true;
     int chimeRun = 0, audioRate = 0;
@@ -214,7 +221,11 @@ private:
     Canvas header, footer;
     // The panel under the code can be put away. What stays of it is the line with its names.
     bool panelOn() const { auto it = settings.find("panel"); return page != CODE_PAGE || panel || it == settings.end() || it->second != "off"; }
-    int knobTop() const { return panelOn() ? screen.rows - 11 : buttonTop() - 1; }
+    int knobTop() const {
+        const int open = screen.rows - 11, shut = buttonTop() - 1;
+        const double way = page == CODE_PAGE ? landing(part(drawn, panelMoved, SLIDE)) : 1;
+        return int(std::lround(panelOn() ? shut + (open - shut) * way : open + (shut - open) * way));
+    }
     // Whole lines of code go up to here. Half of the next one still shows, above
     // the line that closes the page, so that it is seen to go on.
     int codeBottom() const { return knobTop() - (panel && panelOn() ? 2 : 1); }
@@ -311,11 +322,37 @@ private:
 
     // ---- the panel under the code: a part, the knobs or the keys
 
-    static constexpr int PANEL_TABS = 29;      // where their names start
-    enum Panel { PART, KNOBS_VIEW, MIXER_VIEW, GLOBAL_VIEW } view = PART;
+    static constexpr int PANEL_TABS = 23;      // where their names start
+    enum Panel { PART, KNOBS_VIEW, MIXER_VIEW, GLOBAL_VIEW, HELP_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
-    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"mixer", U"global"};
+    static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"mixer", U"global", U"help"};
     static int panelTab(int i) { int at = PANEL_TABS; for (int k = 0; k < i; k++) at += int(Text(PANEL_NAMES[k]).size()) + 2; return at; }
+
+    // ---- the list of words while typing, and the view that explains them, see help.hpp
+
+    static constexpr int OFFERS = 6;          // so many are shown at once
+    struct { std::vector<Offer> all; int pick = 0; bool chosen = false; int line = 0, col = 0; Text was; int x = 0, y = 0, w = 0, rows = 0, from = 0; } offered;
+    bool offering() const { return !offered.all.empty() && page == CODE_PAGE && offered.line == line && offered.col == col && line < int(lines.size()) && lines[size_t(line)] == offered.was; }
+    void typed(char32_t c) { insert(c); offer(); }
+    void typedBack() { const bool on = offering(); backspace(); if (on) offer(); }
+    void offer();
+    void takeOffer(int i);
+    bool offerKey(int code);
+    bool offerTap(int x, int y);
+    void drawOffers(int cursorRow);
+
+    struct Topic { string word, also, says; std::vector<string> examples; int group = -1; };
+    string asked;                             // chosen from all words, until the cursor moves
+    int askedGroup = -1, askedLine = -1, askedCol = -1, wordPage = 0;
+    bool allWords = false;
+    Panel viewBefore = PART;
+    struct HelpSpot { enum Kind { ALL, GROUP, WORD, MORE, EXAMPLE } kind; int x, y, w, h, index; string text; };
+    std::vector<HelpSpot> helpSpots;
+    Topic topic() const;
+    void toggleHelp();
+    void touchHelp();
+    void useExample(const string& example, int group);
+    void drawHelp();
 
     // ---- the faders, see mixer.hpp
 
@@ -486,7 +523,7 @@ private:
     void drawTips(int cursorRow);
 
     // Light that runs down through a part once, when it is run by hand.
-    static constexpr double BEAM = 0.4;
+    static constexpr double BEAM = 0.5;
     struct { Text block; double since = -1e9; } beam;
     void launch(int at);
 
@@ -825,7 +862,7 @@ private:
     std::pair<double, double> beat() const;
     // ---- the build-up
 
-    bool animating() const;
+    bool animating() const, moving() const;
     static double part(double t, double from, double length) { return std::clamp((t - from) / length, 0.0, 1.0); }
 
     void sweep();
@@ -853,4 +890,5 @@ private:
 #include "library_page.hpp"
 #include "global.hpp"
 #include "mixer.hpp"
+#include "help.hpp"
 #include "intro.hpp"

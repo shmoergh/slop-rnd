@@ -67,7 +67,7 @@ inline void App::drawHeader() {
     if (lit) shine(header, right - 30, 24, 8, 8, 1, 0);
     header.fill(right - 30, 24, 8, 8, lit ? 0xF5F5F5 : FAINT);
 
-    if (intro) uncoverFromLeft(header, part(drawn - introSince, 0, 0.35));
+    if (intro) uncoverFromLeft(header, landing(part(drawn - introSince, 0, 0.45)));
     screen.strip(header, 0);
 }
 
@@ -103,7 +103,7 @@ inline void App::drawButtons(const string& part) {
         screen.small(footer, x, top + 49, keys[i], light, true);
         sign(fill, signs[i], x + 112, top + TEXT + 7, BACK);
     }
-    if (intro) uncoverFromLeft(footer, App::part(drawn - introSince, SWEEP - 0.3, 0.5));
+    if (intro) uncoverFromLeft(footer, landing(App::part(drawn - introSince, SWEEP - 0.3, 0.6)));
     screen.strip(footer, above);
 }
 

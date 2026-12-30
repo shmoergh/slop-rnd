@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -114,10 +115,15 @@ public:
         if (var.bits_per_pixel != 32) die("need a 32-bit screen");
         width = var.xres;
         height = var.yres;
-        pitch = fix.line_length / 4;
+        glassPitch = fix.line_length / 4;
+        pitch = width;
         void* map = mmap(nullptr, size_t(fix.line_length) * height, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (map == MAP_FAILED) die("mmap /dev/fb0");
-        pixels = static_cast<uint32_t*>(map);
+        glass = static_cast<uint32_t*>(map);
+        frame.assign(size_t(width) * size_t(height), BACK);
+        there = frame;
+        pixels = frame.data();
+        touched.assign(size_t(height), 1);
         cw = regular.width;
         ch = regular.height;
         cols = width / cw;
@@ -203,6 +209,56 @@ public:
         write(s, x, y, isBold ? tinyBold : tiny, [&](int i, int j) { mark(i, j, ink, true); });
     }
 
+    // ---- from one picture to the next
+
+    // While a veil is on, it says for every big pixel what is there: the new
+    // picture, the one from before, or a colour.
+    static constexpr int DOT = 5;
+    static constexpr uint32_t NEW = 0xFF000000, OLD = 0xFE000000;
+    using Veil = std::function<uint32_t(int i, int j)>;
+    void cast(Veil v) { veil = std::move(v); before = there; lifted = false; }
+    void lift() { if (veil) { veil = nullptr; lifted = true; } }
+    bool veiled() const { return bool(veil); }
+
+    // Everything is drawn in memory first. Here it goes to the glass, whose
+    // memory is slow: only what changed, or all of it to repair it.
+    void present(bool all) {
+        std::vector<uint32_t> row(frame.size() / size_t(height)), dots(row.size() / DOT + 1);
+        for (int y = 0; y < height; y++) {
+            if (!all && !veil && !lifted && !touched[size_t(y)]) continue;
+            touched[size_t(y)] = 0;
+            const uint32_t* fresh = pixels + size_t(y) * pitch;
+            uint32_t* old = &there[size_t(y) * size_t(width)];
+            if (veil) {
+                if (y % DOT == 0) for (size_t i = 0; i < dots.size(); i++) dots[i] = veil(int(i), y / DOT);
+                const uint32_t* was = &before[size_t(y) * size_t(width)];
+                for (int x = 0; x < width; x++) {
+                    const uint32_t d = dots[size_t(x / DOT)];
+                    row[size_t(x)] = d == NEW ? fresh[x] : d == OLD ? was[x] : d;
+                }
+                fresh = row.data();
+            }
+            int from = 0, to = width;
+            if (!all) {
+                if (memcmp(fresh, old, size_t(width) * 4) == 0) continue;
+                while (fresh[from] == old[from]) from++;
+                while (fresh[to - 1] == old[to - 1]) to--;
+            }
+            memcpy(old + from, fresh + from, size_t(to - from) * 4);
+            memcpy(glass + size_t(y) * size_t(glassPitch) + from, fresh + from, size_t(to - from) * 4);
+        }
+        lifted = false;
+    }
+
+    // Takes away what was drawn on a piece of the text, to put something over it.
+    void wipe(int col, int row, int w, int h) {
+        for (int r = std::max(row, 0); r < std::min(row + h, rows); r++)
+            for (int c = std::max(col, 0); c < std::min(col + w, cols); c++) {
+                marks[size_t(r * cols + c)].clear();
+                cells[size_t(r * cols + c)] = Cell{};
+            }
+    }
+
     int wide() const { return width; }
     int tall() const { return height; }
 
@@ -213,9 +269,6 @@ public:
         (top ? stripTop : stripBottom) = top ? canvas.height : y;
         show(canvas, 0, y, strips[top]);
     }
-
-    // A canvas on the whole screen, over everything. What comes after it has to draw it all.
-    void whole(const Canvas& canvas) { show(canvas, 0, 0, everything); }
 
     // Shows a canvas in place of the text from a row on, until uncover(). There can be two.
     void cover(const Canvas& canvas, int row, int which = 0) {
@@ -234,10 +287,11 @@ public:
     }
     void uncover() { uncover(0); uncover(1); }
 
-    // Draws the cells that changed, or everything when asked to.
+    // Draws the cells that changed, or everything when asked to. See present().
     void flush(bool all) {
         int scanRow = scan < 0 ? -1 : scan / ch;
         if (all) {
+            std::fill(touched.begin(), touched.end(), 1);
             for (int y = stripTop; y < std::min(height, stripBottom); y++)
                 if (y < oy || y >= oy + rows * ch) std::fill_n(pixels + size_t(y) * pitch, width, BACK);
                 else {
@@ -245,7 +299,7 @@ public:
                 }
         }
         for (int y = stripTop; y < std::min(height, stripBottom); y++)
-            if (all || edge[size_t(y)] != shownEdge[size_t(y)]) std::fill_n(pixels + size_t(y) * pitch, ox, shownEdge[size_t(y)] = edge[size_t(y)]);
+            if (all || edge[size_t(y)] != shownEdge[size_t(y)]) { std::fill_n(pixels + size_t(y) * pitch, ox, shownEdge[size_t(y)] = edge[size_t(y)]); touched[size_t(y)] = 1; }
         for (int i = 0; i < cols * rows; i++) {
             int row = i / cols;
             if (std::any_of(covers, covers + 2, [&](const Cover& c) { return row >= c.from && row < c.to; })) continue;
@@ -282,7 +336,6 @@ private:
 
     struct Shown { std::vector<uint32_t> pixels; double at = 0; };
 
-    // The screen's memory is slow, so only what changed goes there.
     void show(const Canvas& canvas, int left, int top, Shown& was) {
         const size_t w = size_t(canvas.width);
         const bool all = was.pixels.size() != canvas.pixels.size() || now() - was.at > 2;
@@ -298,6 +351,7 @@ private:
                 memcpy(old + from, fresh + from, (to - from) * 4);
             }
             memcpy(pixels + size_t(top + y) * pitch + left + from, fresh + from, (to - from) * 4);
+            touched[size_t(top + y)] = 1;
         }
     }
 
@@ -316,17 +370,21 @@ private:
         if (cell.marks) for (const Mark& m : drawings) if (m.over || (!cell.inverse && !cell.glow && picture[m.at] == paper)) picture[m.at] = m.colour;
         for (int y = 0; y < ch; y++) {
             uint32_t* out = pixels + size_t(oy + row * ch + y) * pitch + ox + col * cw;
+            touched[size_t(oy + row * ch + y)] = 1;
             if (row * ch + y == scan) std::fill_n(out, cw, PALETTE[BRIGHT]);
             else memcpy(out, &picture[size_t(y) * cw], size_t(cw) * 4);
         }
     }
 
     Font regular, bold, tiny, tinyBold;
-    int width, height, pitch, shownScanRow = -1;
-    uint32_t* pixels;
+    int width, height, pitch, glassPitch, shownScanRow = -1;
+    uint32_t *pixels, *glass;                 // the picture in memory, and the screen itself
+    std::vector<uint32_t> frame, there, before;      // there: what is on the glass
+    std::vector<char> touched;                // the lines that were drawn since then
+    Veil veil;
+    bool lifted = false;                      // it was there until now
     int stripTop = 0, stripBottom = 1 << 30;  // the text is between these lines
     struct Cover { int from = 0, to = 0; Shown was; } covers[2];
-    Shown everything;
     Shown strips[2];                          // the canvases on the screen
     std::vector<uint32_t> edge, shownEdge;    // left of the text, by height
     std::vector<Cell> cells, shown;

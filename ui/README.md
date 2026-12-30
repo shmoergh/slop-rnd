@@ -28,6 +28,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `patterns.hpp` | The beats, melodies and sounds of the library, the four moves, steps to tap |
 | `strip.hpp` | The strip of scenes, the marks, the headings of sounds, copying |
 | `code_page.hpp` `panel.hpp` `scenes.hpp` `mixer.hpp` `global.hpp` | The code, and the part, knobs, mixer and everything together under it |
+| `words.hpp` `help.hpp` | What every word means and what fits where; the list while typing and the view `help` |
 | `finder.hpp` | What surrounds the code: levels, stripes, corners, mistakes; and the dials |
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `library_page.hpp` | The library, and trying things in the piece |
@@ -88,6 +89,12 @@ The light in the top bar flashes on every beat, stays on in a pause and is off
 when nothing plays. The small bars next to it are how busy the sound engine was in
 the last minute; twice as high is four times as much.
 
+While you type, a list shows the words that fit there and what they do. It finds them by
+what they are for too: `reverb` finds `room`. Tab takes the first one, the arrow down goes
+to the others, and Escape closes the list. After a word it shows values to start from.
+Enter is a new line, unless you chose something with the arrows. F1 opens `help` under the
+code, which explains the word at the cursor.
+
 An opening bracket brings its closing one along, and goes around a selection.
 
 A USB keyboard can be plugged in at any time. Its layout is chosen by tapping
@@ -110,7 +117,7 @@ instead, hold it down for some seconds.
 | Tap a mistake | Take it away |
 | Tap a lit square twice | Its knob lets go, and the value stays |
 | Tap `run`, `mute`, `pause`, `stop` or `undo` | Same as the key under it |
-| Tap `part`, `knobs`, `mixer` or `global` | What the panel under the code shows |
+| Tap `part`, `knobs`, `mixer`, `global` or `help` | What the panel under the code shows |
 | Tap the arrow next to them | Hide the panel, so that there is room for more code, or bring it back |
 | Tap a scene in the strip | It starts at the next bar |
 | Tap `+` in the strip | A new scene, with the parts that play now |
@@ -122,6 +129,8 @@ instead, hold it down for some seconds.
 | Tap a part under `global` | The others dip when it plays. Again: no more |
 | Slide a fader up or down under `mixer` | How loud that part is, for the first sixteen parts. It writes `gain` into its code, or `gain * .8` under one that is a pattern |
 | Tap `M` or `S` under a fader | Mutes that part, or plays it alone. Again: as before |
+| Tap an example under `help` | It goes into the code, in place of a line with the same word, and is heard if the part plays |
+| Tap `all words` under `help` | Everything there is, in groups |
 | Slide `release` under `global` | How long the dip is |
 | Tap the loudness under `global` | Puts out `TOO LOUD`, which stays lit until then |
 
@@ -160,7 +169,8 @@ dot runs along an envelope with every note. An orange module that moves nothing 
 dark and says `NOT CONNECTED`. The page takes about 16% of one core while music
 plays, of which the keys are 1.5%.
 
-At the start a line sweeps down and leaves the code behind, in under a second.
+At the start a drop falls into the dark screen, and behind its rings a line sweeps
+down and leaves the code behind. It takes 1.9 seconds.
 Any key or touch skips it. Until the sound is ready, a panel in place of the
 knobs draws waves, as far as SuperCollider has loaded going by how long it
 took last time. Code run before that waits, counted as `queued`. The

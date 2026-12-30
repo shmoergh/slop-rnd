@@ -6,32 +6,46 @@
 
 // ---- the ripple
 
-// A drop falls into the middle of the dark screen. The rings are made of big
-// pixels in our few colours, and what is between two of them is dithered.
-inline void App::drawRipple() {
-    constexpr int DOT = 5;
-    static const int BAYER[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
-                                    {3, 35, 11, 43, 1, 33, 9, 41}, {51, 19, 59, 27, 49, 17, 57, 25}, {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
-    const uint32_t steps[] = {BACK, FAINT, PALETTE[DIM], PALETTE[AMBER], PALETTE[BRIGHT]};
-    if (!pond.width) pond.resize(screen.wide(), screen.tall());
-    const double t = drawn - (rippleUntil - RIPPLE), wide = pond.width / 2.0 / DOT, tall = pond.height / 2.0 / DOT;
-    const double front = std::hypot(wide, tall) * 1.05 * std::pow(part(t, 0, RIPPLE * .8), .85), calm = 1 - part(t, RIPPLE * .55, RIPPLE * .45);
-    for (int j = 0; j * DOT < pond.height; j++)
-        for (int i = 0; i * DOT < pond.width; i++) {
-            const double behind = front - std::hypot(i + .5 - wide, j + .5 - tall);      // how long ago the first ring was here
-            double light = 0;
-            if (behind > 0) light = std::pow(.5 - .5 * std::cos(behind * 2 * M_PI / 24), 1.6) * std::exp(-behind / 60) * calm * 4.6;
-            const int step = std::clamp(int(light + (BAYER[j % 8][i % 8] + .5) / 64), 0, 4);
-            pond.fill(i * DOT, j * DOT, DOT, DOT, steps[step]);
-        }
-    screen.whole(pond);
+// A drop falls into the middle of the dark screen. A few rings made of big
+// pixels run outward and out of the picture. They start fast, get slower but
+// never stop, and behind the last one the screen is there.
+inline void App::startRipple(double from) {
+    constexpr double RINGS = 84, APART = 24;         // how wide all of them are, and from one to the next
+    const double wide = screen.wide() / 2.0 / Screen::DOT, tall = screen.tall() / 2.0 / Screen::DOT, far = std::hypot(wide, tall);
+    screen.cast([=](int i, int j) -> uint32_t {
+        static const uint32_t steps[] = {BACK, FAINT, PALETTE[DIM], PALETTE[AMBER], PALETTE[BRIGHT]};
+        const double t = part(drawn, from, RIPPLE), front = (far + RINGS) * (.55 * t + .45 * landing(t));
+        const double away = std::hypot(i + .5 - wide, j + .5 - tall), behind = front - away, d = dither(i, j);
+        if (behind <= 0) return BACK;
+        if (behind >= RINGS) return Screen::NEW;
+        const double wave = .5 - .5 * std::cos(behind * 2 * M_PI / APART);
+        const int step = std::clamp(int(wave * std::sqrt(wave) * soft((RINGS - behind) / RINGS * 1.3) * 4.8 / (1 + away / 160) + d), 0, 4);
+        return step ? steps[step] : soft((behind - RINGS / 2) / (RINGS / 2)) > d ? Screen::NEW : BACK;
+    });
+}
+
+// Another page comes in from its side, with a soft edge of the same pixels.
+inline void App::startTurn(bool fromRight) {
+    constexpr int EDGE = 46;
+    const double from = drawn;
+    const int wide = screen.wide() / Screen::DOT;
+    turnUntil = from + TURN;
+    screen.cast([=](int i, int j) {
+        const double front = landing(part(drawn, from, TURN)) * (wide + EDGE), at = fromRight ? wide - 1 - i : i;
+        return (front - at) / EDGE > dither(i, j) ? Screen::NEW : Screen::OLD;
+    });
 }
 
 // ---- the build-up
 
+// Something short, which has to be smooth.
+inline bool App::moving() const {
+    return screen.veiled() || intro || drawn < panelMoved + SLIDE || drawn < knobsSince + KNOBS_IN || drawn - beam.since < BEAM || (panel && drawn > foldAt);
+}
+
 inline bool App::animating() const {
     if (page == SOUND_PAGE && (live().age < 1 || (finger.down && finger.moved) || (scanning && (!lights.empty() || now() - heard.start < 3 || outlining.valid() || drawn - *std::max_element(padAt.begin(), padAt.end()) < AFTERGLOW)))) return true;
-    return drawn < rippleUntil || intro || panel || (loading && page == FILES_PAGE) || (cueing && page == CODE_PAGE) || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
+    return moving() || intro || panel || (loading && page == FILES_PAGE) || (cueing && page == CODE_PAGE) || drawn - beam.since < BEAM || now() < knobsSince + KNOBS_IN || (square && pulling && finger.moved);
 }
 
 // Hides the text that the line has not reached yet. The bars see to themselves.
@@ -40,7 +54,7 @@ inline void App::sweep() {
     if (t > SWEEP + 0.4) intro = false;
     screen.scan = -1;
     if (!intro) return;
-    int bottom = panel ? knobTop() - 1 : knobTop(), y = int(part(t, 0, SWEEP) * bottom * screen.ch);
+    int bottom = panel ? knobTop() - 1 : knobTop(), y = int(soft(part(t, 0, SWEEP)) * bottom * screen.ch);
     if (t < SWEEP) screen.scan = y;
     for (int row = 0; row < screen.rows; row++) {
         if (row >= bottom) break;
@@ -76,7 +90,8 @@ inline void App::drawPanel() {
     }
     double t = drawn - panelSince - (intro ? 0.5 : 0), target = 1, kick = started ? jump() : 0;
     if (!loader.done) target = std::min(0.95, (drawn - loader.begun) / loader.expected);
-    progress += (target - progress) * 0.25;
+    progress += (target - progress) * (1 - std::exp(-(drawn - progressAt) * 9));      // the same at any speed of drawing
+    progressAt = drawn;
 
     const int row = knobTop() - 1, cw = screen.cw, ch = screen.ch;
     if (!canvas.width) canvas.resize(screen.cols * cw, 10 * ch);
@@ -87,7 +102,7 @@ inline void App::drawPanel() {
     drawStates(32 * cw, 38, t - 0.4);
 
     // Corners that spread to their places.
-    double open = 1 - std::pow(1 - part(t, 0, 0.4), 3);
+    double open = landing(part(t, 0, 0.4));
     if (t > 0) {
         uint32_t colour = PALETTE[kick > 0.3 ? BRIGHT : AMBER];
         int in = int((1 - open) * 60), arm = int(34 * open), x0 = 2 * cw + in, y0 = 6 + in;
@@ -97,7 +112,7 @@ inline void App::drawPanel() {
     }
 
     // At the end it closes like a shutter.
-    int shut = int(part(drawn, foldAt, FOLD) * canvas.height / 2);
+    int shut = int(soft(part(drawn, foldAt, FOLD)) * canvas.height / 2);
     if (shut) {
         canvas.fill(0, 0, canvas.width, shut, BACK);
         canvas.fill(0, canvas.height - shut, canvas.width, shut, BACK);
@@ -140,7 +155,7 @@ inline void App::drawWaves(int left, int top, int width, int height, double kick
 inline void App::drawStates(int left, int top, double t) {
     const int WIDE = 21, ch = screen.ch, cw = screen.cw;
     auto state = [&](int line, const Text& name, const Text& value, bool done) {
-        double shown = part(t, line * 0.08, 0.3);
+        double shown = landing(part(t, line * 0.08, 0.3));
         screen.text(canvas, left, top + line * ch, name.substr(0, size_t(shown * name.size())), done ? BRIGHT : AMBER);
         if (shown == 1) screen.text(canvas, left + (WIDE - int(value.size())) * cw, top + line * ch, value, done ? BRIGHT : DIM);
     };

@@ -60,7 +60,7 @@ inline void App::drawAround(const Block* current) {
         int right = 779;                       // or left of the squares, when a corner would be under one
         for (int k = 1; k <= SQUARES; k++) for (int cy : {up + 7, down - 7}) if (std::abs(cy - squareY(k)) < SQUARE / 2 + 9) right = 744;
         if (drawn - beam.since < BEAM && blockText(b) == beam.block) {
-            const int at = up + int((drawn - beam.since) / BEAM * (down - up + 50));
+            const int at = up + int(soft((drawn - beam.since) / BEAM) * (down - up + 50));
             auto light = [&](int from, int to, uint32_t c, bool over) {
                 from = std::max({from, up, top - 4});
                 to = std::min({to, down, bottom + 2});

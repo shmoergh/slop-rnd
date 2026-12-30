@@ -20,6 +20,17 @@ static uint32_t blend(uint32_t under, uint32_t over, double amount) {
     return c;
 }
 
+// How things move: gently at both ends, or at once and then slower and slower.
+inline double soft(double x) { x = std::clamp(x, 0.0, 1.0); return x * x * (3 - 2 * x); }
+inline double landing(double x) { x = 1 - std::clamp(x, 0.0, 1.0); return 1 - x * x * x; }
+
+// Which of 64 big pixels turn first when something fades, from 0 to 1.
+inline double dither(int i, int j) {
+    static const int BAYER[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+                                    {3, 35, 11, 43, 1, 33, 9, 41}, {51, 19, 59, 27, 49, 17, 57, 25}, {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+    return (BAYER[j & 7][i & 7] + .5) / 64;
+}
+
 // A picture to draw freely in, for what the text grid cannot show.
 struct Canvas {
     int width = 0, height = 0;

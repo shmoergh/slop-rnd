@@ -10,6 +10,7 @@
 #include "sample.hpp"
 #include "shelf.hpp"
 #include "sockets.hpp"
+#include "words.hpp"
 
 #include <cstdio>
 #include <sstream>
@@ -617,6 +618,66 @@ static void testLoudness() {
     std::string rest;
     for (const Text& l : withSidechain(withoutSidechain(part, true), U".5")) rest += encode(l) + "/";
     same(rest, "bass/    notes 0/    gain .8/    # sidechain .5/    sidechain .5/", "another part leads");
+    // Every word has its help, and every example works
+    for (auto* words : {&SOURCES, &CHANGES, &BLOCKS}) for (const std::string& w : *words) same(helpFor(w) ? "yes" : w, "yes", "help for " + w);
+    for (auto& c : CONTROLS) same(helpFor(c.first) ? "yes" : c.first, "yes", "help for " + c.first);
+    for (auto& m : MOVEMENTS) same(helpFor(m, false, true) ? "yes" : m, "yes", "help for the movement " + m);
+    for (const Kind& k : kinds()) {
+        if (k.ready) continue;
+        same(helpFor(k.word, true) ? "yes" : k.word, "yes", "help for the module " + k.word);
+        for (size_t i = k.bare ? 0 : 1; i < k.dials.size(); i++) same(helpFor(k.dials[i].word, true) ? "yes" : k.dials[i].word, "yes", "help for " + k.word + " " + k.dials[i].word);
+    }
+    for (const Help& h : helps()) for (const std::string& e : h.examples) {
+        std::string code;
+        const bool inPart = h.group != Help::DETAIL || h.also.find("movement") != std::string::npos || among(h.word, "knob over to at control");
+        if (h.group == Help::STEPS) code = e.find_first_of("abcdhps") != std::string::npos ? "x: " + e : "x\n  sound superpiano\n  notes " + e;
+        else if (h.group == Help::PIECE || e.compare(0, 6, "global") == 0) code = e;
+        else if (h.group == Help::SYNTH) code = h.word == "env" ? "synth t\n  saw .8\n  env\n  out .8" : h.word == "out" ? "synth t\n  saw .8\n  out .8" : "synth t\n  saw .8\n  env\n  " + e + "\n  out .8";
+        else if (h.word == "follow") code = "synth t\n  saw .8\n  env\n  " + e + "\n  out .8";
+        else if (!inPart) {                    // under the first module that has it
+            for (const Kind& k : kinds()) for (const Dial& d : k.dials)
+                if (code.empty() && !k.ready && (d.word == h.word || h.word == "into") && &d != &k.dials[0]) code = "synth t\n  saw .8\n  " + k.word + (k.bare ? "" : k.word == "sample" ? " bd" : " " + writeNumber(k.dials[0].preset)) + "\n    " + e + (k.role == Kind::OUT ? "" : "\n  out .8");
+        } else code = std::string("x\n") + (h.group == Help::NOTES && h.word == "sound" ? "" : "  sound bd*4\n") + "  " + e;
+        std::string wrong = "fine";
+        try { Program p = Compiler::compile(split(code)); budget = 100000; if (!p.part.empty()) p.pattern({0, 2}); } catch (const Mistake& m) { wrong = m.text; } catch (const TooMuch&) { wrong = "too much"; }
+        same(wrong, "fine", "example " + e);
+    }
+
+    // What fits where the cursor is, marked with ^
+    auto fits = [](const std::string& code, size_t most = 3) {
+        std::vector<std::string> l = split(code);
+        int line = 0, column = 0;
+        for (size_t i = 0; i < l.size(); i++) if (l[i].find('^') != std::string::npos) { line = int(i); column = int(l[i].find('^')); l[i].erase(size_t(column), 1); }
+        std::string all;
+        for (const Offer& o : offersAt(l, line, column, {{"bd", "breaks125", "808oh"}, {"hauler"}, {"kick", "bass"}, {"drop"}})) if (most) { all += (all.empty() ? "" : ", ") + o.put; most--; }
+        return all;
+    };
+    same(fits("bass\n  lp^"), "lpf", "the start of a word");
+    same(fits("bass\n  reverb^"), "room, size, dry", "by what it is for");
+    same(fits("bass\n  lpf ^"), "800, sine 200 to 4000 over 8, knob 1 200 to 4000", "what a value can be");
+    same(fits("bass\n  lpf si^"), "sine", "a movement");
+    same(fits("bass\n  lpf sine 200 to 900 ov^"), "over", "inside a movement");
+    same(fits("kick: b^"), "bd, breaks125", "a sound");
+    same(fits("kick: bd [~ ha^]"), "hauler", "a sound between brackets");
+    same(fits("bass\n  scale a1 mi^"), "minor, minorpentatonic, mixolydian", "a scale");
+    same(fits("bass\n  scale a^"), "", "but not for its root");
+    same(fits("bass\n  chords am^", 4), "am7, amaj7, am9, amaj9", "a chord");
+    same(fits("bass\n  every 4: ha^\n"), "", "nothing like that");
+    same(fits("bass\n  every 4: reve^"), "reverse, room, size", "after a colon");
+    same(fits("bass\n  every 4\n    fa^"), "fast", "under a block");
+    same(fits("bass\n  compress .3\n    re^"), "release", "only what goes under it");
+    same(fits("bass\n  sidechain c^"), "control", "the word control");
+    same(fits("te^"), "tempo", "at the left edge");
+    same(fits("tempo 12^"), "", "a number needs no help");
+    same(fits("bass\n  # lp^"), "", "nor does a comment");
+    same(fits("bass\n  l^pf 200"), "", "nor the middle of a word");
+    same(fits("synth a\n  sa^\n  out .8"), "saw, sample", "a module");
+    same(fits("synth a\n  saw .8\n  lpf 500\n    r^\n  out .8"), "res", "under a module");
+    same(fits("synth a\n  env\n  env\n  lpf 500 follow e^\n  out .8"), "env, env2", "what moves a knob");
+    same(fits("synth a\n  lpf 500\n    slope s^"), "steep, soft", "one of a few");
+    same(fits("scene drop\n  ki^"), "kick", "a part in a scene");
+    same(fits("key 3 mu^"), "mute", "what a key can do");
+    same(fits("key 3 mute b^"), "bass", "and to what");
     auto fader = [](const std::vector<Text>& code, double v) {
         int added;
         std::string all;

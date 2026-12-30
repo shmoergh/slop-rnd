@@ -19,7 +19,7 @@ inline void App::undo(bool again) {
 // Nobody has to wait for an animation: any key or touch ends it.
 inline void App::skipAnimation() {
     intro = false;
-    rippleUntil = 0;
+    turnUntil = 0;
     if (started && panel) foldAt = std::min(foldAt, now());
 }
 
@@ -42,6 +42,7 @@ inline size_t App::key(const string& s) {
         if (s.size() == 1) {                                          // Escape alone
             if (page == FILES_PAGE && shelfKey(KeyPress::ESCAPE, 0)) {}
             else if (page == LIBRARY_PAGE) libraryKey(KeyPress::ESCAPE, 0);
+            else if (offerKey(KeyPress::ESCAPE)) {}
             else if (!menu.items.empty()) menu.items.clear();
             else if (picking) picking = 0;
             else if (page == CODE_PAGE) leaveScene();
@@ -63,6 +64,7 @@ inline size_t App::key(const string& s) {
         static const std::map<string, int> F = {{"Q", 2}, {"R", 3}, {"S", 4}, {"12~", 2}, {"13~", 3}, {"14~", 4}, {"15~", 5}, {"17~", 6},
                                                 {"18~", 7}, {"19~", 8}, {"20~", 9}, {"21~", 10}, {"23~", 11}, {"24~", 12}};
         auto f = F.find(seq);
+        if (seq == "P" || seq == "11~" || seq == "[A") { toggleHelp(); return i + 1; }
         if (f != F.end()) {                                           // it never says when it is let go
             playKey(f->second, true, 0);
             if (keysDown.count(0)) keysDown[0].until = now() + 0.6;
@@ -74,6 +76,7 @@ inline size_t App::key(const string& s) {
             if (ARROWS.count(seq)) page == FILES_PAGE ? shelfKey(ARROWS.at(seq), 0) : libraryKey(ARROWS.at(seq), 0);
         }
         if (page != CODE_PAGE) return i + 1;
+        if ((seq == "A" || seq == "B") && offerKey(seq == "A" ? KeyPress::UP : KeyPress::DOWN)) return i + 1;
         const bool extend = seq.compare(0, 3, "1;2") == 0;            // with shift
         if (extend) seq.erase(0, 3);
         if (seq == "A") move(-1, 0, extend);
@@ -114,9 +117,9 @@ inline size_t App::key(const string& s) {
     }
     if (page == SOUND_PAGE) return 1;                                 // nothing to type into
     switch (c) {
-        case '\r': case '\n': newline(); return 1;
-        case 8: case 127: backspace(); return 1;
-        case '\t': insert(U' '); insert(U' '); return 1;
+        case '\r': case '\n': if (!offerKey(KeyPress::ENTER)) newline(); return 1;
+        case 8: case 127: typedBack(); return 1;
+        case '\t': if (offerKey(KeyPress::TAB)) return 1; insert(U' '); insert(U' '); return 1;
         case 1: selectAll(); return 1;                                // Ctrl+A, C, X and V
         case 3: copy(); return 1;
         case 24: cut(); return 1;
@@ -126,7 +129,7 @@ inline size_t App::key(const string& s) {
     size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
     if (s.size() < length) return 0;
     Text t = decode(s.substr(0, length));
-    if (!t.empty()) insert(t[0]);
+    if (!t.empty()) typed(t[0]);
     return length;
 }
 
@@ -134,7 +137,7 @@ inline size_t App::key(const string& s) {
 inline void App::keyPressed(const KeyPress& k) {
     if (const int f = k.function()) {
         if (!k.repeat && f > 1) playKey(f, k.down);
-        else if (f == 1 && k.down && !k.repeat) say(U"help for each word comes with the first mission");
+        else if (f == 1 && k.down && !k.repeat) toggleHelp();
         return;
     }
     if (!k.down) return;
@@ -169,6 +172,7 @@ inline void App::keyPressed(const KeyPress& k) {
     }
     if (page == FILES_PAGE && shelfKey(k.repeat && enter ? 0 : enter ? int(KeyPress::ENTER) : k.code, k.sign)) return;
     if (page == LIBRARY_PAGE) { if (!(k.repeat && enter)) libraryKey(enter ? int(KeyPress::ENTER) : k.code, k.sign); return; }
+    if (code && !k.shift && offerKey(enter ? int(KeyPress::ENTER) : k.code)) return;
     if (k.code == KeyPress::ESCAPE) {
         if (!menu.items.empty()) menu.items.clear();
         else if (picking) picking = 0;
@@ -190,11 +194,11 @@ inline void App::keyPressed(const KeyPress& k) {
         case KeyPress::HOME: home(k.shift); return;
         case KeyPress::END: end(k.shift); return;
         case KeyPress::DELETE: forwardDelete(); return;
-        case KeyPress::BACKSPACE: backspace(); return;
+        case KeyPress::BACKSPACE: typedBack(); return;
         case KeyPress::TAB: insert(U' '); insert(U' '); return;
     }
     if (enter) newline();
-    else if (k.sign) insert(k.sign);
+    else if (k.sign) typed(k.sign);
 }
 
 // ---- touch
@@ -251,6 +255,7 @@ inline void App::fingerFrame() {
         else soundFinger(row, column);
         return;
     }
+    if (finger.down && finger.fresh && offerTap(finger.x, finger.y)) { finger.fresh = finger.ours = false; return; }
     if (squareFinger()) return;
     if (finger.down && finger.fresh) {
         finger.fresh = finger.moved = false;
@@ -266,16 +271,18 @@ inline void App::fingerFrame() {
             press(std::clamp((column - LEFT) / 11, 0, 4));
             return;
         }
-        if (!panel && row >= knobTop() - 1 && row <= knobTop() + 1 && column >= PANEL_TABS - 6) {
+        if (!panel && row >= knobTop() - 1 && row <= knobTop() + (view != HELP_VIEW || !panelOn()) && column >= PANEL_TABS - 6) {
             finger.ours = false;
             if (column < PANEL_TABS - 1) { showPanel(!panelOn()); return; }
             int tab = 0;
-            while (tab < 3 && column >= panelTab(tab + 1) - 1) tab++;
+            while (tab < 4 && column >= panelTab(tab + 1) - 1) tab++;
+            if (view != Panel(tab)) knobsSince = now();
             view = Panel(tab);
             showPanel(true);
             return;
         }
         if (!panel && row > knobTop() && view == MIXER_VIEW) { touchMixer(); return; }
+        if (!panel && row > knobTop() && view == HELP_VIEW) { touchHelp(); return; }
         if (!panel && row > knobTop() && globalShown()) { touchGlobal(row, column); return; }
         if (!panel && row > knobTop() && view == KNOBS_VIEW) {
             heldKnob = std::clamp((column - LEFT) / 14, 0, 3) + (row >= knobTop() + 5 ? 4 : 0) + 1;
@@ -346,6 +353,7 @@ inline void App::fingerFrame() {
 inline void App::press(int button) {
     pressed = button;
     pressedUntil = now() + 0.15;
+    offered.all.clear();
     if (page == LIBRARY_PAGE && button != 2 && button != 3) {
         if (button == 0) {
             if (renaming) finishRenaming();
@@ -523,6 +531,9 @@ inline void App::arrange() {
 
 inline void App::draw() {
     if (wantSound && !panel) openSound();
+    const int side = page == CODE_PAGE ? 0 : page == LIBRARY_PAGE ? 1 : page == SOUND_PAGE ? 2 + scanning : 4;
+    if (side != shownPage) { startTurn(side > shownPage); shownPage = side; }
+    if (drawn < panelMoved + SLIDE) follow = true;
     if (playing.empty() || player.state() != Player::PAUSED) heldSince = 0;
     else if (!heldSince) heldSince = now();
     if (page == LIBRARY_PAGE) {
@@ -637,6 +648,7 @@ inline void App::draw() {
     drawTips(cursorRow);
     drawSquares();
     closeCode();
+    drawOffers(cursorRow);
     drawGrip();
     sweep();
     screen.flush(false);
