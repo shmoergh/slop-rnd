@@ -1,0 +1,109 @@
+tempo 130
+
+scene intro
+  hats
+  stabs
+    lpf 500
+
+scene build
+  hats open clap
+  stabs
+    lpf 1500
+  kick
+    every 4: fast 2
+
+scene drop
+  kick clap hats open
+  bass stabs
+
+scene break
+  stabs
+    lpf 900
+    echo 3 .1875 .6
+  bass
+    lpf 300
+
+synth hauler
+  saw .8
+  super .8
+  lpf 700 follow env .4
+    res .2
+  crush 8 follow drift .3
+  env
+    decay .3
+  drift knob 2 .125 to 32 at 7.56
+  out .8 follow drift .3
+
+synth kick
+  sample 909
+    level 1
+  delay .3
+  out .75
+    decay .005
+    sustain 1
+    release .005
+
+kick: kick
+  slice 8 0 0 0 0
+  gain 1.1
+
+clap: ~ cp ~ [cp ~ ~ cp?]
+  gain 1
+  room .2
+  size .4
+
+hats: 808oh*16
+  swing 8
+  gain [.9 .75 1.05 .8]*4
+  pan .6
+
+open: [~ 808oh:1]*4
+  gain 1
+  cut 1
+
+synth bass
+  supersquare 1
+  lpf 700
+    res 0
+    slope soft
+  crush 16
+  delay .3
+  out .75
+    decay .005
+    sustain 1
+    release .005
+
+bass
+  notes ~ ~ 0 ~ ~ ~ 0 -2 ~ ~ 0 ~ ~ 3 ~ 0
+  root <a1 a1 f1 g1>
+  sound bass
+  swing 8
+  gain .9
+  length .14
+  speed 1.97
+
+synth stabs
+  supersaw 1
+    voice knob 1 at .177
+    resonance .28
+    pitch1 1.01
+  lpf 2230
+    res 0
+    slope soft
+  room knob 4 at .427
+    size .68
+  delay .58
+    time .069
+    feedback knob 3 0 to .9 at .322
+  out .75
+    decay .005
+    sustain 1
+    release .005
+
+stabs
+  chords <am7 am7 fmaj7 g6>
+  rhythm t ~ ~ t ~ ~ t ~ ~ ~ t ~ ~ t ~ ~
+  sound stabs
+  gain .75
+  length .16
+  speed .99

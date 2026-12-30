@@ -3,3 +3,4 @@
 bench/recordings/
 ui/ui
 ui/test-language
+__pycache__/
