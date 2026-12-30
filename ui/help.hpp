@@ -151,7 +151,7 @@ inline App::Topic App::topic() const {
             const int n = countOf(w);
             return {w, "", "A folder with " + std::to_string(n) + (n == 1 ? " sample." : " samples. A number after it picks one, counted from 0."), {"sound " + w + "*4", "sound " + w + (n > 1 ? ":1" : "")}, Help::NOTES};
         }
-        if (SYNTHS.count(w)) return {w, "", "A synth. It plays the notes of the part. Hold a finger on its name in the library to look inside.", {"sound " + w}, Help::NOTES};
+        if (SYNTHS.count(w)) return {w, "", "A synth. It plays the notes of the part. To look inside, press edit under sounds in the library.", {"sound " + w}, Help::NOTES};
     } else {                                   // a sign of the rhythm
         for (size_t p : {at, at ? at - 1 : 0}) if (p < l.size() && l[p] != ' ' && !letter(l[p]))
             for (const Help& h : helps()) if (h.group == Help::STEPS && (h.word.find(l[p]) != string::npos || (strchr(",|", l[p]) && h.word == "[ ]") || (l[p] == '-' && h.word == "~")) && l[p] != '.' ) return from(&h);

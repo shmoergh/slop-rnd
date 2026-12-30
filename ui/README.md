@@ -18,7 +18,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `keyboard.hpp` `midi.hpp` | What keys and controllers send, and the keyboard layouts |
 | `screen.hpp` `text.hpp` | The grid of characters |
 | `sample.hpp` `scanner.hpp` | Reads samples and draws them |
-| `shelf.hpp` | The pieces and takes on the card |
+| `shelf.hpp` `stick.hpp` | The pieces and takes on the card, and a copy of all of it on a USB stick |
 | `app.hpp` | The editor as a whole; its functions are in the next ones |
 | `play.hpp` | Running code, saving, back to safety |
 | `devices.hpp` | Finds and reads the touchscreen, keyboards and controllers |
@@ -33,8 +33,10 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `meters.hpp` | Asks the sound engine how loud it is and for the wave |
 | `library_page.hpp` | The library, and trying things in the piece |
 | `sound_page.hpp` `scan_page.hpp` `files_page.hpp` `intro.hpp` | The other pages, and the start |
+| `power.hpp` | Turning it off |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
+| [`screen-tests/`](screen-tests/README.md) | Use the whole program on a Mac the way a person does |
 
 A part is a name at the left edge with the lines indented under it. Bright is the
 part you are in, amber is playing, dim is muted or not started. The six steps at
@@ -70,7 +72,8 @@ when you tap it.
 | Play and pause; plays everything at first, or the first scene | Ctrl+Space | Ctrl+P |
 | Stop at once, back to bar 1 | Ctrl+. | Alt+. |
 | Back to safety: the last version that played for 8 bars | Ctrl+Shift+. | Ctrl+R |
-| Mute or unmute the part | Ctrl+M | Ctrl+T |
+| Mute or unmute the part: writes `mute` under its name, or takes it away | Ctrl+M | Ctrl+T |
+| Turn it off, after asking | Ctrl+Q | the same |
 | Undo, redo | Ctrl+Z, Ctrl+Shift+Z | Ctrl+Z, Ctrl+Y |
 | Select | Shift with the arrows, Ctrl+A | the same |
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V | the same |
@@ -82,6 +85,9 @@ when you tap it.
 | Copy the part, sound or scene at the cursor | Ctrl+D | the same |
 | Put each sound under its part | Ctrl+U | the same |
 | Hide the panel under the code, and bring it back | Ctrl+B | the same |
+
+The sign at the right end of the top bar turns the instrument off, after asking. For that
+and for USB sticks, run [`10-from-the-screen.sh`](../bench/10-from-the-screen.sh) once.
 
 The left Alt does the same as Ctrl, and is what the bar at the bottom shows:
 `ALT+SPACE`. The right one types signs.
@@ -127,8 +133,8 @@ instead, hold it down for some seconds.
 | Hold a finger on a scene, the name of a part or a sound | What can be done with it: `copy`, `edit`, `sound`, `remove`, `tidy` |
 | Slide `compress`, `low`, `mid` or `high` under `global` | Changes [everything together](../docs/language.md#everything-together), and writes it into the code |
 | Tap a part under `global` | The others dip when it plays. Again: no more |
-| Slide a fader up or down under `mixer` | How loud that part is, for the first sixteen parts. It writes `gain` into its code, or `gain * .8` under one that is a pattern |
-| Tap `M` or `S` under a fader | Mutes that part, or plays it alone. Again: as before |
+| Slide a fader up or down under `mixer` | How loud that part is, for the first sixteen parts. It writes `gain` into its code, or `gain * .8` under one that is a pattern. The number is in dB; with a `*` it is how much that factor changes |
+| Tap `M` or `S` under a fader | Mutes that part, or plays it alone. Again: as before. It writes [`mute` or `solo`](../docs/language.md#mute-and-solo) into its code |
 | Tap an example under `help` | It goes into the code, in place of a line with the same word, and is heard if the part plays |
 | Tap `all words` under `help` | Everything there is, in groups |
 | Slide `release` under `global` | How long the dip is |
@@ -211,6 +217,7 @@ nothing is saved.
 | `take` | Enter | It is in the piece; undo brings back what was there |
 | `back` | Escape | As it was before. Once more goes to the code |
 | `keep` | Ctrl+K | Put the pattern or the sound of the part under `yours` |
+| `edit` | E | Under `sounds`: opens the sound of the part with its modules |
 | | Tab, Page Up and Down | The next kind, the next family |
 
 Going to the code takes it as well. The chosen one of `yours` gets another name with one
@@ -239,6 +246,11 @@ parts played or were muted.
 | `undo` (Ctrl+Z) | Not after all; or once it is there, back to what was open before |
 | `+ new` | A new piece with a kick, in the same tempo, at the next bar |
 | Tap the name of the chosen piece | Type another one, then `done`. Another tap makes one up |
+| `remove` at the bottom (Delete) | The chosen take, or a piece that isn't open with its takes, goes to the folder `removed`. `undo` brings the last one back |
+| `copy to the stick` | With a USB stick in: all pieces, takes and your library go into a new folder on it, `slop2/` and the time |
+| `bring back` | Adds what is in the newest copy and not here. Nothing is replaced: a piece that is different here comes as a take |
+
+Wait for `You can pull it out` before you take the stick.
 
 The arrow keys choose too, and Escape goes back to the code.
 

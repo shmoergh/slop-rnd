@@ -47,7 +47,7 @@ inline void App::drawHeader() {
         if (cpuTime > now() - 4) {
             // The last minute of it, as bars. Twice as high is four times as much.
             const Text number = decode(percent);
-            const int bars = x(screen.cols - LEFT) - std::max(int(number.size()), 3) * screen.cw - 69;
+            const int bars = x(screen.cols - LEFT - 3) - std::max(int(number.size()), 3) * screen.cw - 69;
             for (int i = 0; i < MINUTE; i++) {
                 const int high = std::min(16, int(std::ceil(std::sqrt(loads[size_t(i)] / 100) * 16)));
                 header.fill(bars + 4 * i, 38 - high, 3, high, BACK);
@@ -58,7 +58,8 @@ inline void App::drawHeader() {
         else words = {{U"no audio", false}};
         words.insert(words.end(), {{U"  ", false}, {U" bpm", false}, {decode(tempo), true}});
     }
-    int right = x(screen.cols - LEFT);
+    powerSign([this](int i, int j, int w, int h, uint32_t c) { header.fill(i, j, w, h, c); }, POWER_X + 18, 29, 10, 3, leaving ? PALETTE[BRIGHT] : BACK);
+    int right = x(screen.cols - LEFT - 3);
     for (auto& w : words) screen.text(header, right -= int(w.first.size()) * screen.cw, TEXT, w.first, BACK, w.second);
 
     // The light: on every beat, all the time in a pause, and off otherwise

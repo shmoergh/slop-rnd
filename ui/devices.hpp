@@ -19,8 +19,9 @@ inline void App::saveSettings() {
     const string file = settingsFile(), folder = file.substr(0, file.rfind('/'));
     mkdir(folder.substr(0, folder.rfind('/')).c_str(), 0755);
     mkdir(folder.c_str(), 0755);
-    std::ofstream out(file);
-    for (auto& s : settings) out << s.first << ' ' << s.second << '\n';
+    string all;
+    for (auto& s : settings) all += s.first + ' ' + s.second + '\n';
+    writeWhole(file, all);
 }
 
 inline void App::nextLayout() {

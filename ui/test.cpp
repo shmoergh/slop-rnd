@@ -9,6 +9,7 @@
 #include "player.hpp"
 #include "sample.hpp"
 #include "shelf.hpp"
+#include "stick.hpp"
 #include "sockets.hpp"
 #include "words.hpp"
 
@@ -416,6 +417,52 @@ static void testArrival() {
     engine.listen(player.due() - Player::now() + 1.2);
     same(sounds("cp").empty() ? "none" : show(sounds("cp")[0].bar), "0", "a piece starts from its first bar");
     same(sounds("oh").empty() ? "none" : show(sounds("oh")[0].bar), "1", "and goes on");
+}
+
+// Removing, and a copy that goes away and comes back.
+static void testStick() {
+    char folder[] = "/tmp/slop2-stick-XXXXXX";
+    if (!mkdtemp(folder)) return;
+    const std::string top = folder, here = top + "/here", copy = top + "/copy one";
+    mkdir(here.c_str(), 0755);
+    Shelf s{here};
+    auto all = [](const std::string& of) {
+        std::vector<std::string> names;
+        for (auto& e : files::recursive_directory_iterator(of)) if (e.is_regular_file()) names.push_back(e.path().string().substr(of.size() + 1));
+        std::sort(names.begin(), names.end());
+        std::string list;
+        for (auto& n : names) list += n + ";";
+        return list;
+    };
+    auto came = [&](const Came& c) { return std::to_string(c.pieces) + " " + std::to_string(c.takes) + " " + std::to_string(c.ideas) + (c.failed ? " failed" : ""); };
+    writeWhole(s.path("moon"), "a: bd\n");
+    writeWhole(s.path("deck"), "a: hh\n");
+    s.keep("moon", "a: bd*2\n", {{"a", false}});
+    s.opened("moon");
+    mkdir((here + "/library").c_str(), 0755);
+    mkdir((here + "/library/beats").c_str(), 0755);
+    writeWhole(here + "/library/beats/mine.slop", "x: x*4\n");
+    same(std::to_string(copyAll(here, copy)), "4", "how many are copied");
+    same(all(copy), "deck.slop;library/beats/mine.slop;moon.slop;takes/moon/1.slop;", "what is copied");
+    same(came(bringAll(copy, here)), "0 0 0", "nothing is new");
+
+    writeWhole(s.path("moon"), "a: bd*3\n");
+    same(came(bringAll(copy, here)) + " " + Shelf::read(s.path("moon")), "0 1 0 a: bd*3\n", "a changed piece stays, the other one is a take");
+    same(came(bringAll(copy, here)), "0 0 0", "but only once");
+    const Shelf::Moves gone = s.remove("moon", 0);
+    same(all(here), ".open;deck.slop;library/beats/mine.slop;removed/moon.slop;removed/takes/moon/1.slop;removed/takes/moon/2.slop;", "removed with its takes");
+    same(Shelf::putBack(gone) ? all(here) : "", ".open;deck.slop;library/beats/mine.slop;moon.slop;takes/moon/1.slop;takes/moon/2.slop;", "and back");
+    s.remove("moon", 1);
+    writeWhole(s.path("moon", 1), "b\n");
+    s.remove("moon", 1);
+    same(all(here + "/removed"), "takes/moon/1 2.slop;takes/moon/1.slop;", "two of one name");
+    s.remove("moon", 0);
+    s.remove("deck", 0);
+    same(came(bringAll(copy, here)), "2 1 0", "what was removed comes from the copy");
+    const Shelf::Moves deck = s.remove("deck", 0);
+    writeWhole(s.path("deck"), "new\n");
+    same(std::string(Shelf::putBack(deck) ? "yes" : "no") + " " + Shelf::read(s.path("deck")), "no new\n", "never over another one");
+    files::remove_all(top);
 }
 
 static void testShelf() {
@@ -1076,6 +1123,7 @@ int main() {
     testPause();
     testArrival();
     testShelf();
+    testStick();
     testKnobs();
     testSockets();
     testKeys();

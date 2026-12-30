@@ -161,6 +161,22 @@ bass
   `sidechain control`, every other part with `notes` or `chords` gets this line. Change it
   or delete it as you like. Beats dip only if you write it there.
 
+### Mute and solo
+
+```
+kick: bd*4
+  mute
+bass
+  solo
+  notes 0 0 3 5
+```
+
+A word alone on the line under the name of the part. A part with `mute` is silent and
+goes on counting. While a part has `solo`, only the parts with `solo` are heard. The mixer, the
+`mute` button and the keys write these words and take them away, and undo does too.
+
+A part stays muted when the scene changes. `solo` counts only in scenes that the part plays in.
+
 ## Everything together
 
 ```
@@ -231,8 +247,8 @@ scene drop
   behind the parts change it too, see [touch](../ui/README.md).
 - A part is written once. Change the bass and run it, and it is changed in every scene.
 - The other parts go on in silence, so they are at the right place when they return.
-- After it has started you can mute and unmute as always. Starting the scene again
-  puts it back.
+- You can mute and unmute as always. A muted part stays muted in every scene, until you
+  take `mute` away.
 - A scene that you change counts from when you run it.
 - `play` starts a piece that has scenes with the first one.
 - Several parts can share a line. What is under that line is for all of them.

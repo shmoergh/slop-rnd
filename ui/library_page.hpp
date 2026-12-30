@@ -452,6 +452,15 @@ inline void App::finishRenaming() {
     chosenIdea = YOURS + "/" + newName;
 }
 
+// The sound of the part, on the page with its modules.
+inline void App::editSound() {
+    if (trial) takeTrial();
+    if (!shape().find(Shape::PART, target)) { say(U"choose the part whose sound it is"); return; }
+    turnPage(1);
+    const std::vector<const Shape::Unit*> sounds = soundsOf(shape(), target);
+    headAt = sounds.empty() ? shape().find(Shape::PART, target)->first : sounds[0]->first;
+}
+
 // ---- where everything is
 
 inline std::vector<App::Area> App::libraryPlaces() const {
@@ -509,6 +518,7 @@ inline std::vector<App::Area> App::libraryPlaces() const {
         if (shelfKind != Idea::SOUND) continue;
         for (const Shape::Unit* v : soundsOf(shape(), part)) for (int l = v->first; l <= v->last; l++) if (!blank(lines[size_t(l)])) put(part, l, -1);
     }
+    if (shelfKind == Idea::SOUND && shape().find(Shape::PART, target)) all.push_back({Area::EDIT, 0, "edit", 28, MOVES_Y, W, 52});
     all.push_back({Area::END, row + codeScroll - rows, "", 0, top, 0, rows * screen.ch});       // how far it can scroll
     if (shelfKind != Idea::SOUND) {
         static const char* const NAMES[] = {"fuller", "thinner", "another", "stranger"};
@@ -565,6 +575,7 @@ inline bool App::libraryKey(int code, char32_t sign) {
     else if (sign == U't') tryMove(THINNER);
     else if (sign == U'a') tryMove(ANOTHER);
     else if (sign == U's') tryMove(STRANGER);
+    else if (sign == U'e' && shelfKind == Idea::SOUND) editSound();
     else return false;
     return true;
 }
@@ -609,6 +620,7 @@ inline void App::libraryTap(const Area& p) {
     } else if (p.kind == Area::STEP) tapStep(p.name, p.index);
     else if (p.kind == Area::CODE) { if (p.index >= 0) tapLine(p.name, p.index); }
     else if (p.kind == Area::MOVE) tryMove(Move(p.index));
+    else if (p.kind == Area::EDIT) editSound();
 }
 
 // ---- drawing
@@ -744,7 +756,7 @@ inline void App::drawLibrary() {
         } else if (p.kind == Area::END) {
             fill(28, p.y - 8, 744, 1, PALETTE[DIM]);
             if (p.index > codeScroll) small(744, p.y + p.h - 18, "MORE", PALETTE[DIM], false);
-        } else if (p.kind == Area::MOVE) {
+        } else if (p.kind == Area::MOVE || p.kind == Area::EDIT) {
             fill(p.x, p.y, p.w, p.h, PALETTE[DIM]);
             for (int j = 0; j < 10; j++) fill(p.x + p.w - 10 + j, p.y + p.h - j - 1, 10 - j, 1, BACK);
             write(p.x + 12, p.y + 12, p.name, BACK, true);

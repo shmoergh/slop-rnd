@@ -124,6 +124,33 @@ public:
         return true;
     }
 
+    // Out of the way but not lost: it goes to the folder "removed". A take, or a
+    // piece with all of its takes. Tells what went where, or nothing.
+    using Moves = std::vector<std::pair<std::string, std::string>>;
+    Moves remove(const std::string& name, int take) const {
+        const std::string bin = folder + "/removed", takes = bin + "/takes";
+        mkdir(bin.c_str(), 0755);
+        mkdir(takes.c_str(), 0755);
+        if (take) mkdir((takes + "/" + name).c_str(), 0755);
+        Moves all;
+        for (int k = 1; all.empty(); k++) {
+            const std::string more = k > 1 ? " " + std::to_string(k) : "";
+            if (take) all = {{path(name, take), takes + "/" + name + "/" + std::to_string(take) + more + ".slop"}};
+            else all = {{path(name), bin + "/" + name + more + ".slop"}, {takesOf(name), takes + "/" + name + more}};
+            if (!take && !there(takesOf(name))) all.pop_back();
+            if (std::any_of(all.begin(), all.end(), [](auto& m) { return there(m.second); })) all.clear();
+        }
+        for (size_t i = 0; i < all.size(); i++)
+            if (::rename(all[i].first.c_str(), all[i].second.c_str()) != 0) { while (i-- > 0) ::rename(all[i].second.c_str(), all[i].first.c_str()); return {}; }
+        return all;
+    }
+    static bool putBack(const Moves& all) {
+        if (std::any_of(all.begin(), all.end(), [](auto& m) { return there(m.first); })) return false;
+        bool ok = true;
+        for (auto& m : all) ok = ::rename(m.second.c_str(), m.first.c_str()) == 0 && ok;
+        return ok;
+    }
+
     // The piece that was open last, or an empty name.
     std::string opened() const {
         std::string name;

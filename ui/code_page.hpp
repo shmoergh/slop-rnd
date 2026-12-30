@@ -39,6 +39,7 @@ inline void App::keys() {
 
 inline size_t App::key(const string& s) {
     unsigned char c = s[0];
+    if (leaving && c == 27 && !(s.size() > 1 && (s[1] == 'q' || s[1] == '\r'))) { if (leaving == ASKING) stay(); return s.size(); }
     if (c == 27) {
         if (s.size() == 1) {                                          // Escape alone
             if (page == FILES_PAGE && shelfKey(KeyPress::ESCAPE, 0)) {}
@@ -50,7 +51,7 @@ inline size_t App::key(const string& s) {
             else turnPage(0);
             return 1;
         }
-        if (s[1] == '\r') { press(0); return 2; }                     // Alt+Enter
+        if (s[1] == '\r') { if (leaving) return key("\r") + 1; press(0); return 2; }                     // Alt+Enter
         if (s[1] == ' ') { press(2); return 2; }                      // and with other keys, the same as Ctrl
         if (s[1] == '.') { press(3); return 2; }
         if (s[1] == '>') { backToSafety(); return 2; }
@@ -76,6 +77,7 @@ inline size_t App::key(const string& s) {
             static const std::map<string, int> ARROWS = {{"A", KeyPress::UP}, {"B", KeyPress::DOWN}, {"C", KeyPress::RIGHT}, {"D", KeyPress::LEFT}};
             if (ARROWS.count(seq)) page == FILES_PAGE ? shelfKey(ARROWS.at(seq), 0) : libraryKey(ARROWS.at(seq), 0);
         }
+        if (page == FILES_PAGE && seq == "3~") shelfKey(KeyPress::DELETE, 0);
         if (page != CODE_PAGE) return i + 1;
         if ((seq == "A" || seq == "B") && offerKey(seq == "A" ? KeyPress::UP : KeyPress::DOWN)) return i + 1;
         const bool extend = seq.compare(0, 3, "1;2") == 0;            // with shift
@@ -91,7 +93,9 @@ inline size_t App::key(const string& s) {
         else if (seq == "3~") forwardDelete();
         return i + 1;
     }
+    if (leaving && c != 17) { leaveKey(c == '\r' || c == '\n' ? int(KeyPress::ENTER) : int(KeyPress::ESCAPE)); return 1; }
     switch (c) {
+        case 17: askOff(); return 1;                                  // Ctrl+Q
         case 5: press(0); return 1;                                   // Ctrl+E
         case 2: if (page == CODE_PAGE) showPanel(!panelOn()); return 1; // Ctrl+B
         case 20: if (page == CODE_PAGE || (page == SOUND_PAGE && scanning)) press(1); return 1;           // Ctrl+T
@@ -136,6 +140,7 @@ inline size_t App::key(const string& s) {
 
 // From a keyboard of its own, see keyboard.hpp.
 inline void App::keyPressed(const KeyPress& k) {
+    if (leaving > ASKING) return;
     if (const int f = k.function()) {
         if (!k.repeat && f > 1) playKey(f, k.down);
         else if (f == 1 && k.down && !k.repeat) toggleHelp();
@@ -143,6 +148,8 @@ inline void App::keyPressed(const KeyPress& k) {
     }
     if (!k.down) return;
     skipAnimation();
+    if (k.ctrl && k.base == U'q') { if (!k.repeat) askOff(); return; }
+    if (leaving && (k.repeat || leaveKey(k.sign ? int(KeyPress::ESCAPE) : k.code))) return;
     const bool enter = k.code == KeyPress::ENTER || k.code == KeyPress::PAD_ENTER, code = page == CODE_PAGE;
     if (k.ctrl) {
         const bool often = k.base == U'z' || k.base == U'y' || k.base == U'v';
@@ -222,7 +229,9 @@ inline void App::touched() {
 inline void App::fingerFrame() {
     int row = (finger.y - screen.oy) / screen.ch, column = (finger.x - screen.ox) / screen.cw;
     if (finger.down && finger.fresh) {
-        skipAnimation();
+        if (!leaving) skipAnimation();
+        if (leaving) { leaveFinger(); return; }
+        if (finger.y < 64 && finger.x >= POWER_X - 6) { finger.fresh = finger.ours = false; askOff(); return; }
         bool tab = finger.y < 64 && column < TABS[1] + 9;
         if (!tab && finger.y >= 64 && row < BOARD && (page == FILES_PAGE || page == LIBRARY_PAGE || (page == SOUND_PAGE && scanning))) {
             finger.fresh = finger.ours = false;
@@ -249,6 +258,7 @@ inline void App::fingerFrame() {
             return;
         }
     }
+    if (leaving) { finger.ours = false; return; }
     if (page == FILES_PAGE) { shelfFinger(); return; }
     if (page == LIBRARY_PAGE) { libraryFinger(); return; }
     if (page == SOUND_PAGE) {
@@ -532,11 +542,12 @@ inline void App::arrange() {
 
 inline void App::draw() {
     if (wantSound && !panel) openSound();
-    const int side = page == CODE_PAGE ? 0 : page == LIBRARY_PAGE ? 1 : page == SOUND_PAGE ? 2 + scanning : 4;
+    const int side = leaving ? 5 : page == CODE_PAGE ? 0 : page == LIBRARY_PAGE ? 1 : page == SOUND_PAGE ? 2 + scanning : 4;
     if (side != shownPage) { startTurn(side > shownPage); shownPage = side; }
     if (drawn < panelMoved + SLIDE) follow = true;
     if (playing.empty() || player.state() != Player::PAUSED) heldSince = 0;
     else if (!heldSince) heldSince = now();
+    if (leaving) { drawLeaving(); screen.flush(false); return; }
     if (page == LIBRARY_PAGE) {
         screen.clear();
         drawHeader();

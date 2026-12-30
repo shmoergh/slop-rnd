@@ -24,6 +24,7 @@ On a fresh Raspberry Pi OS Lite card, copy this folder to the Pi, then:
 7. `./deploy.sh USER@HOST` on the Mac, then `sudo bash slop2/bench/07-ui.sh` on the Pi, to start the [UI](../ui/README.md) at power-on
 8. `sudo bash slop2/bench/08-fast-start.sh try` on the Pi for a faster power-on, used for one start only; then the same with `keep` to make it permanent, or `undo`
 9. `sudo bash slop2/bench/09-steady-memory.sh` on the Pi, against dropouts after updates and other big jobs, or the same with `undo`
+10. `sudo bash slop2/bench/10-from-the-screen.sh` on the Pi, once, so that the instrument may turn itself off and use USB sticks
 
 To play: `bash start-audio.sh hw:wm8960soundcard` (or no argument for no hardware), then
 `../ui/ui --play FILE SECONDS`, or `bash start-all.sh` for everything. `bash stop.sh` stops everything.

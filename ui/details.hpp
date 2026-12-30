@@ -130,6 +130,16 @@ template <class Fill> void sign(const Fill& fill, Sign what, int x, int y, uint3
     }
 }
 
+// A ring that is open at the top, with a line in the gap. x and y are its middle.
+template <class Fill> void powerSign(const Fill& fill, int x, int y, int radius, int thick, uint32_t c) {
+    for (int j = -radius; j <= radius; j++)
+        for (int i = -radius; i <= radius; i++) {
+            const double far = std::hypot(i, j);
+            if (far <= radius && far > radius - thick && (j > 0 || std::abs(i) > radius * .55)) fill(x + i, y + j, 1, 1, c);
+        }
+    fill(x - thick / 2, y - radius - thick / 2, thick, radius + thick / 2, c);
+}
+
 // 30, 4K or 2.2K
 inline std::string shortNumber(double v) {
     if (std::fabs(v) < 1000) return writeNumber(v);

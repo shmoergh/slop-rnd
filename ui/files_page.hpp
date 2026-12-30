@@ -64,6 +64,12 @@ inline void App::newPiece() {
 
 // Undo on this page: what is on its way does not come, or what was there comes back.
 inline void App::takeBack() {
+    if (!removed.empty() && !loading) {
+        say(Shelf::putBack(removed) ? U"it is back" : U"that didn't work, it is in the folder \"removed\"");
+        removed.clear();
+        listPieces();
+        return;
+    }
     if (loading && player.cancel()) { loading.reset(); say(U"it stays as it is"); return; }
     if (loading) return;                      // too late, its first notes are sent
     if (!before) { say(U"nothing was loaded yet"); return; }
@@ -75,6 +81,7 @@ inline void App::takeBack() {
 // which parts play. Without any, that is the first scene, or all of them.
 inline void App::arriveWith(const string& name, const string& code, Playing state, string itsScene, const string& label) {
     if (trial) takeTrial();
+    removed.clear();
     if (dirtyKnob) runKnob();
     if (!shelf.keep(piece, codeText(), left(), scene)) { say(U"the card can't be written, so nothing was loaded"); return; }
     auto next = std::make_unique<Loading>();
@@ -215,6 +222,28 @@ inline void App::land() {
     say(decode(l->label) + (page == FILES_PAGE ? U" is open. Undo goes back" : U" is open"));
 }
 
+inline void App::removeChoice() {
+    if (!removable()) { say(loading ? U"not while something is on its way" : U"this one is open. Open another one first"); return; }
+    const Choice c = choice;
+    removed = shelf.remove(c.piece, c.take);
+    if (removed.empty()) { say(U"that didn't work"); return; }
+    if (before && before->piece == c.piece && !c.take && c.piece != piece) before.reset();
+    listPieces();
+    choice = {c.take ? c.piece : piece, 0};
+    showChoice();
+    say(decode(c.take ? "take " + std::to_string(c.take) : c.piece) + U" is gone. Undo brings it back");
+}
+
+// ---- a copy of everything
+
+inline void App::useStick(bool out) {
+    if (errand.valid() || stick.empty()) return;
+    if (dirtyKnob) runKnob();
+    save();
+    const string device = stick, folder = shelf.folder;
+    errand = std::async(std::launch::async, [=] { return out ? copyToStick(device, folder) : bringFromStick(device, folder); });
+}
+
 // ---- names
 
 inline void App::finishNaming() {
@@ -258,6 +287,9 @@ inline std::vector<App::Spot> App::spots() const {
         y = all.back().y + TAKE_H + 26;
     }
     all.push_back({NEW, 0, 0, LEFT_EDGE, y, WIDE, ROW});
+    y += ROW + 14;
+    if (stick.empty() && !errand.valid()) all.push_back({NO_STICK, 0, 0, LEFT_EDGE, y, WIDE, 48});
+    else for (int k = 0; k < 2; k++) all.push_back({k ? STICK_IN : STICK_OUT, 0, 0, LEFT_EDGE + k * (WIDE / 2 + 7), y, WIDE / 2 - 7, 64});
     return all;
 }
 
@@ -282,6 +314,7 @@ inline bool App::shelfKey(int code, char32_t sign) {
         return true;
     }
     if (code == KeyPress::ENTER) { press(0); return true; }
+    if (code == KeyPress::DELETE) { removeChoice(); return true; }
     if (code != KeyPress::UP && code != KeyPress::DOWN && code != KeyPress::LEFT && code != KeyPress::RIGHT) return false;
     auto it = std::find_if(pieceList.begin(), pieceList.end(), [&](const Shelf::Piece& p) { return p.name == choice.piece; });
     if (it == pieceList.end()) return true;
@@ -315,6 +348,7 @@ inline void App::shelfFinger() {
     } else if (!finger.down && finger.ours) {
         finger.ours = false;
         const int top = screen.oy + BOARD * screen.ch;
+        if (!finger.moved && removable() && (finger.y0 - screen.oy) / screen.ch >= layoutRow() - 1 && finger.x0 < screen.ox + (LEFT + 3) * screen.cw + int(removeLabel().size()) * screen.cw) { removeChoice(); return; }
         if (!finger.moved && hasKeyboard() && (finger.y0 - screen.oy) / screen.ch >= layoutRow() - 1 && finger.x0 > screen.ox + (screen.cols - LEFT - 13) * screen.cw) nextLayout();
         if (!finger.moved && finger.y0 >= top && finger.y0 < top + SHELF_ROWS * screen.ch) shelfTap(finger.x0 - screen.ox, finger.y0 - top + shelfScroll);
     }
@@ -326,6 +360,8 @@ inline void App::shelfTap(int x, int y) {
         const string name = pieceList[size_t(s.piece)].name;
         hintUntil = 0;
         if (s.kind == NEW) { naming = false; newPiece(); }
+        else if (s.kind == NO_STICK) stick = findStick();
+        else if (s.kind == STICK_OUT || s.kind == STICK_IN) useStick(s.kind == STICK_OUT);
         else if (s.kind == OLDER) allTakes = true;
         else if (s.kind == TAKE) { naming = false; choice = {name, s.take}; }
         else if (name == choice.piece && !choice.take) {     // once more: its name
@@ -398,12 +434,19 @@ inline void App::drawShelf() {
     for (const Spot& s : all) {
         const int y = s.y - shelfScroll;
         const Shelf::Piece& p = pieceList[size_t(s.piece)];
-        const bool here = s.kind != NEW && p.name == choice.piece;
+        const bool here = s.kind < NEW && p.name == choice.piece;
         if (here) { if (!bottom) top = y; bottom = y + s.h; from = &p; }
         if (s.kind == TAKE && s.take == choice.take) for (const Shelf::Take& t : p.takes) if (t.number == s.take) chosen = &t;
         if (y > c.height || y + s.h < 0) continue;
 
         if (s.kind == NEW) screen.text(c, s.x + 28, y + 22, U"+ new", AMBER);
+        else if (s.kind == NO_STICK) screen.small(c, s.x + 28, y + 16, "PLUG IN A USB STICK TO COPY EVERYTHING TO IT, OR TO BRING IT BACK", PALETTE[DIM], false);
+        else if (s.kind == STICK_OUT || s.kind == STICK_IN) {
+            const bool busy = errand.valid();
+            c.frame(s.x, y, s.w, s.h, 1, PALETTE[busy ? DIM : AMBER]);
+            screen.text(c, s.x + 28, y + 10, busy ? U"wait ..." : s.kind == STICK_OUT ? U"copy to the stick" : U"bring back", busy ? DIM : AMBER);
+            screen.small(c, s.x + 28, y + 40, s.kind == STICK_OUT ? "ALL PIECES, TAKES AND YOUR LIBRARY" : "WHAT ISN'T HERE. NOTHING IS REPLACED", PALETTE[DIM], false);
+        }
         else if (s.kind == PIECE) {
             const bool typing = here && naming;
             const Text name = decode(typing ? newName : p.name);
@@ -454,7 +497,18 @@ inline void App::drawShelf() {
         if (due < 1e17) fill(left, y + 7, int(wide * std::clamp((now() - loading->since) / std::max(whole, .01), 0.0, 1.0)), 5, PALETTE[BRIGHT]);
         return;
     }
-    if (now() < hintUntil) { screen.text(LEFT, row, hint.substr(0, size_t(screen.cols - 2 * LEFT)), BRIGHT); return; }
+    if (removable() && from) {
+        sign([this](int x, int y, int w, int h, uint32_t k) { screen.box(x, y, w, h, k); }, REMOVE, screen.ox + LEFT * screen.cw, screen.oy + layoutRow() * screen.ch + 8, PALETTE[AMBER]);
+        screen.text(LEFT + 2, layoutRow(), decode(removeLabel()), AMBER);
+    }
+    if (now() < hintUntil) {                  // on two lines when it is long
+        const size_t wide = size_t(screen.cols - 2 * LEFT);
+        size_t cut = hint.size() <= wide ? hint.size() : hint.rfind(U' ', wide);
+        if (cut == Text::npos) cut = wide;
+        screen.text(LEFT, row, hint.substr(0, cut), BRIGHT);
+        if (cut < hint.size()) screen.text(LEFT, row + 1, hint.substr(cut + (hint[cut] == U' '), wide), BRIGHT);
+        return;
+    }
     if (!from) return;
     std::vector<std::pair<string, bool>> names;             // and whether it is muted
     const Playing state = chosen ? heardIn(*chosen) : from->name == piece ? playing : Playing{};
@@ -466,7 +520,7 @@ inline void App::drawShelf() {
     int column = LEFT, at = row;
     for (auto& n : names) {
         if (column + int(n.first.size()) > screen.cols - LEFT) { column = LEFT; at += 2; }
-        if (at >= buttonTop() - 1 - hasKeyboard()) break;
+        if (at >= buttonTop() - 1 - (hasKeyboard() || removable())) break;
         screen.text(column, at, decode(n.first), n.second ? DIM : AMBER);
         column += int(n.first.size()) + 2;
     }

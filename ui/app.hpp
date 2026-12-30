@@ -16,6 +16,7 @@
 #include "scanner.hpp"
 #include "words.hpp"
 #include "shelf.hpp"
+#include "stick.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -156,6 +157,7 @@ public:
             }
             if (dirtyKnob && now() - lastKnobRun > 0.04) runKnob();
             if (loading && now() >= player.due()) land();
+            goOff();
             if (cueing && now() >= player.cueDue()) enterScene();
         }
         save();
@@ -771,7 +773,7 @@ private:
         std::set<string> parts, shown;        // heard in another way, and written in another way
     };
     std::unique_ptr<Trial> trial;
-    struct Area { enum Kind { FAMILY, IDEA, MORE, PART_NAME, STEP, NO_STEPS, ROLL, CODE, END, MOVE } kind; int index; string name; int x, y, w, h, line = 0; };
+    struct Area { enum Kind { FAMILY, IDEA, MORE, PART_NAME, STEP, NO_STEPS, ROLL, CODE, END, MOVE, EDIT } kind; int index; string name; int x, y, w, h, line = 0; };
 
     static int perIdeaPage(size_t n) { return n > 8 ? 7 : 8; }
     void findHome();
@@ -795,6 +797,7 @@ private:
     std::vector<Text> partOfTrial(const string& part) const;
     void tryIdea(const Idea& i);
     void tryMove(Move m);
+    void editSound();
     void changeTarget(const string& part, const std::vector<Text>& code);
     void tapStep(const string& part, int i);
     void tapLine(const string& part, int group);
@@ -847,7 +850,18 @@ private:
     string newName;
     void finishNaming();
 
-    enum SpotKind { PIECE, TAKE, OLDER, NEW };
+    // What was removed last. Undo brings it back.
+    Shelf::Moves removed;
+    bool removable() const { return !naming && !loading && (choice.take || choice.piece != piece); }
+    void removeChoice();
+    string removeLabel() const { return "remove " + (choice.take ? "take " + std::to_string(choice.take) : choice.piece); }
+
+    // A USB stick, see stick.hpp
+    string stick;                             // "/dev/sda1" while there is one
+    std::future<string> errand;               // it is written or read
+    void useStick(bool out);
+
+    enum SpotKind { PIECE, TAKE, OLDER, NEW, STICK_OUT, STICK_IN, NO_STICK };
     struct Spot { SpotKind kind; int piece, take, x, y, w, h; };      // on the canvas, before scrolling
     static constexpr int SHELF_ROWS = 30, TAKES = 6;
     Canvas shelfView;
@@ -869,6 +883,19 @@ private:
     void drawButtons(const string& part);
     static void uncoverFromLeft(Canvas& c, double amount);
     std::pair<double, double> beat() const;
+    // ---- turning it off, see power.hpp
+
+    enum { STAYING, ASKING, GOING, GONE } leaving = STAYING;
+    bool mayLeave = false;
+    double leftAt = 0;
+    static constexpr int POWER_X = 742;       // its sign in the top bar
+    void askOff();
+    void stay();
+    void leave();
+    void goOff();
+    bool leaveKey(int code);
+    bool leaveFinger();
+    void drawLeaving();
     // ---- the build-up
 
     bool animating() const, moving() const;
@@ -899,5 +926,6 @@ private:
 #include "library_page.hpp"
 #include "global.hpp"
 #include "mixer.hpp"
+#include "power.hpp"
 #include "help.hpp"
 #include "intro.hpp"

@@ -524,6 +524,13 @@ inline void App::everySecond() {
     if (noteOpen || (changed && now() - changed > 1)) save();
     settle();
     openDevices();
+    if (page == FILES_PAGE && !errand.valid()) stick = findStick();
+    if (errand.valid() && errand.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        say(decode(errand.get()));
+        hintUntil = now() + 8;                 // it is the last word on whether the stick can go
+        if (page == FILES_PAGE) listPieces();
+        listKept();
+    }
     // Without a "global" in the code there is none, however it went
     if (known.count("global") && std::none_of(lines.begin(), lines.end(), [](const Text& l) { return nameOf(l) == "global"; })) {
         known.erase("global");

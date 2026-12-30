@@ -17,14 +17,10 @@ tests=("$@")
 if [[ ${#tests[@]} == 0 ]]; then
   for f in *.py; do case $f in common.py|drive.py|engine.py|png.py) ;; *) tests+=("${f%.py}") ;; esac; done
 fi
-# Ten side by side. Each has ports of its own.
-for ((i = 0; i < ${#tests[@]}; i += 10)); do
-  for ((k = i; k < i + 10 && k < ${#tests[@]}; k++)); do
-    t=${tests[k]}
-    SLOP_PORTS=$((k * 20 + 20)) PYTHONDONTWRITEBYTECODE=1 perl -e 'alarm 110; exec @ARGV' python3 -u "$t.py" "$program" > "$SLOP_TESTS_OUT/$t.txt" 2>&1 || echo "FAIL it ended with $?" >> "$SLOP_TESTS_OUT/$t.txt" &
-  done
-  wait
-done
+# Twelve side by side, the next one starts when one is done. Each has ports of its own.
+export program
+for ((k = 0; k < ${#tests[@]}; k++)); do echo "$((k * 20 + 20)) ${tests[k]}"; done |
+  xargs -P 12 -n 2 bash -c 'SLOP_PORTS=$0 PYTHONDONTWRITEBYTECODE=1 perl -e "alarm 110; exec @ARGV" python3 -u "$1.py" "$program" > "$SLOP_TESTS_OUT/$1.txt" 2>&1 || echo "FAIL it ended with $?" >> "$SLOP_TESTS_OUT/$1.txt"'
 bad=0
 for t in "${tests[@]}"; do
   if grep -E '^(NOT OK|FAIL|Traceback|stderr:)|Sanitizer|runtime error' "$SLOP_TESTS_OUT/$t.txt" > /dev/null; then

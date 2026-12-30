@@ -41,6 +41,6 @@ u.tap(310,1230,.4); u.pic(13); ok(os.path.exists(u.root+'/library/removed/night.
 # a sound
 u.keys('\r',.2); u.tap(290,75,.4); u.tap(50,115,.2); u.tap(28+2*188+90,190,.6); u.pic(14); h=cnt(); ok('supersaw' not in h,'a sound of its own',h)
 u.keys('\r',.3); t=text(u); ok('sound acid' in t and 'synth acid' in t and '# lpf 700' in t,'taken',t)
-u.keys('\x0c',.4); u.pic(15); u.keys('\x1b.',.3)
+u.tap(80,1074,.8); u.pic(18); u.keys('\x1b',.5); u.keys('\x0c',.4); u.tap(290,75,.4); u.keys('e',.5); u.pic(19); u.keys('\x1b',.5); u.keys('\x0c',.4); u.pic(15); u.keys('\x1b.',.3)
 u.tap(200,28,.4); u.tap(530,75,.5); u.pic(16); u.tap(530+40*3,75,.1); u.tap(520+20,75,.3); u.pic(17)
 ok(u.alive(),'alive'); u.close(); print('bad',bad)
