@@ -73,7 +73,7 @@ inline void App::drawHeader() {
 
 inline void App::drawButtons(const string& part) {
     auto it = playing.find(part);
-    bool muted = it != playing.end() && it->second;
+    const bool muted = it != playing.end() && quieted(part);
     const bool sound = page == SOUND_PAGE, scan = sound && scanning, files = page == FILES_PAGE, library = page == LIBRARY_PAGE;
     const Player::State state = player.state();
     const Text names[] = {library ? renaming ? U"done" : U"take" : files ? naming ? U"done" : U"load" : sound ? U"try" : U"run", library ? ownIdea() ? U"remove" : U"keep" : files ? U"keep" : scan ? it == playing.end() ? U"start" : muted ? U"unmute" : U"mute" : sound ? U"remove" : muted ? U"unmute" : U"mute",

@@ -32,7 +32,7 @@ inline void App::listPieces() {
 inline void App::keepTake() {
     if (dirtyKnob) runKnob();
     const size_t before = shelf.takes(piece).size();
-    const int number = shelf.keep(piece, codeText(), playing, scene);
+    const int number = shelf.keep(piece, codeText(), left(), scene);
     if (!number) { say(U"the card can't be written"); return; }
     say(shelf.takes(piece).size() > before ? U"kept as take " + decode(std::to_string(number)) : U"nothing changed since take " + decode(std::to_string(number)));
     if (page != FILES_PAGE) return;
@@ -76,7 +76,7 @@ inline void App::takeBack() {
 inline void App::arriveWith(const string& name, const string& code, Playing state, string itsScene, const string& label) {
     if (trial) takeTrial();
     if (dirtyKnob) runKnob();
-    if (!shelf.keep(piece, codeText(), playing, scene)) { say(U"the card can't be written, so nothing was loaded"); return; }
+    if (!shelf.keep(piece, codeText(), left(), scene)) { say(U"the card can't be written, so nothing was loaded"); return; }
     auto next = std::make_unique<Loading>();
     next->piece = name;
     next->label = label;
@@ -112,6 +112,15 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
             break;
         }
         std::stable_sort(blocks.begin(), blocks.end(), [](const Text& x, const Text& y) { return partOf(x).empty() > partOf(y).empty(); });
+        std::map<string, Text> codes;
+        for (const Text& t : blocks) {
+            const string part = partOf(t);
+            const auto wanted = state.find(part);
+            if (part.empty() || (!state.empty() && wanted == state.end())) continue;
+            codes[part] = t;
+            if (wanted != state.end() && wanted->second) next->away.insert(part);
+        }
+        std::map<string, bool> silent = silenced(codes, next->away);
         for (const Text& t : blocks) {
             const string part = partOf(t);
             const auto wanted = state.find(part);
@@ -129,7 +138,7 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
                     for (const Module& s : p.patch->modules)
                         if (s.kind->word == "sample" && !soundExists(s.dials[0].choice)) m = noSound(t, s.dials[0].choice);
                 } else if (!p.part.empty()) {
-                    const bool muted = wanted != state.end() && wanted->second;
+                    const bool muted = silent[p.part];
                     keepSent(t, p.part, ++runs);
                     a.parts[p.part] = {p.pattern, runs, muted};
                     next->playing[p.part] = muted;
@@ -155,12 +164,12 @@ inline void App::land() {
     const std::unique_ptr<Loading> l = std::move(loading);
     if (dirtyKnob) { dirtyKnob = false; }
     const string code = codeText();
-    shelf.keep(piece, code, playing, scene);         // with what was typed since
+    shelf.keep(piece, code, left(), scene);         // with what was typed since
     save();
-    before = std::make_unique<Before>(Before{piece, code, playing, scene});
+    before = std::make_unique<Before>(Before{piece, code, left(), scene});
 
     while (!keysDown.empty()) letGo(keysDown.begin()->first);
-    soloPart.clear();
+    cameBack.clear();
     square = heldKnob = 0;
     dragKnob = dragSlot = -1;
     pulling = finger.ours = false;
@@ -186,6 +195,7 @@ inline void App::land() {
     changed = now();
 
     playing = l->playing;
+    away = l->away;
     scene = l->scene;
     known = l->known;
     synths.insert(l->synths.begin(), l->synths.end());
@@ -359,6 +369,20 @@ inline std::vector<string> App::partsIn(const string& code) {
     return all;
 }
 
+// Who was heard in a take, and who was silent.
+inline Playing App::heardIn(const Shelf::Take& t) {
+    std::map<string, Text> codes;
+    std::set<string> out;
+    string part;
+    std::istringstream in(t.code);
+    for (string l; std::getline(in, l);) {
+        if (!l.empty() && l[0] != ' ') part = Compiler::partName(l);
+        if (!part.empty() && t.playing.count(part)) codes[part] += decode(l) + U"\n";
+    }
+    for (auto& p : t.playing) if (p.second) out.insert(p.first);
+    return silenced(codes, out);
+}
+
 inline void App::drawShelf() {
     if (!shelfView.width) shelfView.resize(screen.cols * screen.cw, SHELF_ROWS * screen.ch);
     Canvas& c = shelfView;
@@ -400,7 +424,8 @@ inline void App::drawShelf() {
             c.frame(s.x, y, s.w, s.h, 1, lit ? PALETTE[BRIGHT] : FAINT);
             if (s.kind == OLDER) { screen.text(c, s.x + 14, y + 24, decode(std::to_string(s.take) + " older"), DIM); continue; }
             const auto t = std::find_if(p.takes.begin(), p.takes.end(), [&](const Shelf::Take& x) { return x.number == s.take; });
-            const size_t on = size_t(std::count_if(t->playing.begin(), t->playing.end(), [](auto& x) { return !x.second; }));
+            const Playing heard = heardIn(*t);
+            const size_t on = size_t(std::count_if(heard.begin(), heard.end(), [](auto& x) { return !x.second; }));
             screen.text(c, s.x + 14, y + 12, decode("take " + std::to_string(s.take)), lit ? BRIGHT : AMBER, lit);
             screen.small(c, s.x + 14, y + 48, when(t->at), PALETTE[lit ? AMBER : DIM], false);
             small(s.x + s.w - 14, y + 18, upper(t->scene.substr(0, 12)), lit ? AMBER : DIM);
@@ -432,7 +457,7 @@ inline void App::drawShelf() {
     if (now() < hintUntil) { screen.text(LEFT, row, hint.substr(0, size_t(screen.cols - 2 * LEFT)), BRIGHT); return; }
     if (!from) return;
     std::vector<std::pair<string, bool>> names;             // and whether it is muted
-    const Playing& state = chosen ? chosen->playing : from->name == piece ? playing : Playing{};
+    const Playing state = chosen ? heardIn(*chosen) : from->name == piece ? playing : Playing{};
     for (const string& part : partsIn(chosen ? chosen->code : from->code)) {
         auto it = state.find(part);
         if (state.empty()) names.push_back({part, false});

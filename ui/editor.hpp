@@ -29,7 +29,7 @@ public:
         lastEdit = kind;
         lastEditTime = now();
         changed = now();
-        if (kind != 'k') follow = true;       // turning a knob leaves the view alone
+        if (kind != 'k' && kind != 'm') follow = true;       // turning a knob or muting leaves the view alone
     }
 
     void forget() { history.pop_back(); }     // the change did not happen after all

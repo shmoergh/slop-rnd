@@ -74,7 +74,7 @@ public:
 
     int newsFrom() const { return news[0]; }   // readable when lights() has something new
 
-    void play(const std::string& name, const Pattern& pattern, int run, bool once = false) {
+    void play(const std::string& name, const Pattern& pattern, int run, bool once = false, bool muted = false) {
         std::lock_guard<std::mutex> hold(lock);
         if (halted == STOPPED) { parts.clear(); scene.clear(); }       // the others only come back with start()
         if (halted == PAUSED) goOn();
@@ -83,6 +83,7 @@ public:
         if (p.orbit < 0) p.orbit = freeOrbit();
         p.pattern = pattern;
         p.run = run;
+        p.muted = muted;
         p.last = once ? asked.floor() + 1 : INT64_MAX;
         wake.notify_all();
     }
@@ -181,6 +182,12 @@ public:
         std::lock_guard<std::mutex> hold(lock);
         auto it = parts.find(name);
         if (it != parts.end()) it->second.muted = on;
+    }
+
+    // The same for the scene that is on its way.
+    void muteCued(const std::map<std::string, bool>& all) {
+        std::lock_guard<std::mutex> hold(lock);
+        if (cued) for (auto& p : cued->all.parts) { auto it = all.find(p.first); if (it != all.end()) p.second.muted = it->second; }
     }
 
     // The channel of the sound engine that a part has, or -1.
@@ -447,13 +454,14 @@ private:
     }
 
     void enter(const Cue& c) {
-        for (auto& p : parts) p.second.muted = !c.parts.count(p.first);
+        for (auto& p : parts) { auto it = c.parts.find(p.first); p.second.muted = it == c.parts.end() || it->second.muted; }
         for (auto& p : c.parts) {
             if (parts.count(p.first)) continue;
             const int orbit = freeOrbit();
             Part& mine = parts[p.first];
             mine.pattern = p.second.pattern;
             mine.run = p.second.run;
+            mine.muted = p.second.muted;
             mine.orbit = orbit;
         }
         scene = c.changes;

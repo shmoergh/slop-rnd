@@ -146,6 +146,8 @@ inline void App::removeUnit(const Shape::Unit& unit) {
             if (scene.kind == Shape::SCENE && scene.has(u.name)) writeUnit(scene, withoutPart(codeOf(scene), u.name));
         }
         if (playing.erase(u.name)) player.drop(u.name);
+        away.erase(u.name);
+        hush();
     }
     leaveScene();
     say(decode(u.name) + U" is gone. Undo brings it back");

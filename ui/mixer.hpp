@@ -92,6 +92,10 @@ inline void App::drawMixer() {
     const std::vector<Fader> all = faders();
     auto fill = [this](int x, int y, int w, int h, uint32_t c) { screen.box(x, y, w, h, c); };
     if (all.empty()) { screen.text(LEFT, knobTop() + 3, U"every part gets a fader here", AMBER); return; }
+    for (int db : {0, -12, -24, -48}) {
+        const string s = std::to_string(db);
+        screen.small(all[0].x - 2 - 8 * int(s.size()) + 8, top + FADER_Y + FADER_H - int(std::lround(std::pow(10, db / 80.0) / LOUDEST * FADER_H)) - 8, s, PALETTE[DIM], false);
+    }
     for (const Fader& f : all) {
         const Shape::Unit* u = shape().find(Shape::PART, f.part);
         const std::vector<Text> code = codeOf(*u);
@@ -105,9 +109,10 @@ inline void App::drawMixer() {
         const string name = f.part.size() <= fits ? f.part : f.part.substr(0, fits - 2) + f.part.substr(f.part.size() - 2);
         screen.small(f.x + f.w / 2 - 4 * int(name.size()), top, name, PALETTE[on && !muted ? BRIGHT : DIM], on && !muted);
 
-        // The fader, with a mark at 1, where a part is as loud as it was made
+        // The fader, with a mark at 0 dB, where a part is as loud as it was made, and shorter ones below
         const int y = top + FADER_Y, at = y + FADER_H - int(std::lround(std::clamp(value / LOUDEST, 0.0, 1.0) * rise(int(&f - all.data())) * FADER_H)), one = y + FADER_H - int(FADER_H / LOUDEST);
         fill(middle - 9, one, 20, 1, PALETTE[DIM]);
+        for (int db : {-12, -24, -48}) fill(middle - 6, y + FADER_H - int(std::lround(std::pow(10, db / 80.0) / LOUDEST * FADER_H)), 14, 1, FAINT);
         fill(middle, y, 2, FADER_H, FAINT);
         fill(middle, at, 2, y + FADER_H - at, PALETTE[on && !muted ? AMBER : DIM]);
         fill(middle - 10, at - 4, 22, 9, PALETTE[held ? BRIGHT : on && !muted ? AMBER : DIM]);
@@ -119,11 +124,11 @@ inline void App::drawMixer() {
         const int lit = int(std::lround(std::clamp((loud + 42) / 42, 0.0, 1.0) * steps));
         for (int k = 0; k < steps; k++) fill(middle + 16, y + FADER_H - 5 * (k + 1) + 1, 6, 4, k >= lit ? FAINT : PALETTE[k >= steps - 3 ? BRIGHT : AMBER]);
 
-        const string number = (is.factor || is.kind == Loudness::PATTERN ? "x" : "") + writeNumber(std::round(value * 100) / 100);
+        const string number = (is.factor || is.kind == Loudness::PATTERN ? "*" : "") + decibels(std::round(value * 100) / 100);
         screen.small(f.x + f.w / 2 - 4 * int(number.size()), top + FADER_VALUE, number, PALETTE[is.kind == Loudness::NONE ? DIM : BRIGHT], held);
 
         const int w = std::min((f.w - 6) / 2, 36), left = f.x + f.w / 2 - w - 1;
-        const bool pressed[] = {muted && soloPart.empty(), on && soloPart == f.part};
+        const bool pressed[] = {on && quieted(f.part), on && alone(f.part)};
         for (int k = 0; k < 2; k++) {
             const int x = left + k * (w + 2), by = top + FADER_BUTTONS;
             if (pressed[k]) fill(x, by, w, FADER_BUTTON, PALETTE[k ? BRIGHT : AMBER]);

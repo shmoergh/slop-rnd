@@ -125,13 +125,16 @@ inline void App::evaluate(const Text& t, bool quietly) {
         keepSent(t, p.part, ++runs);
         if (quietly) player.change(p.part, p.pattern, runs);
         else {
-            if (player.state() == Player::STOPPED) { playing.clear(); scene.clear(); }      // it does the same
-            player.play(p.part, p.pattern, runs);
+            if (player.state() == Player::STOPPED) { playing.clear(); away.clear(); scene.clear(); }      // it does the same
+            if (playing.emplace(p.part, false).second) away.erase(p.part);
+            known[p.part] = t;
+            hush();                               // the others first, if it is to be heard alone
+            player.play(p.part, p.pattern, runs, false, playing[p.part]);
         }
         known[p.part] = t;
+        hush();
         uses[p.part].assign(p.sounds.begin(), p.sounds.end());
         since = player.bar();
-        if (!quietly) playing.emplace(p.part, false);
         for (const string& s : p.sounds) if (m.text.empty() && !synths.count(s) && !soundExists(s)) m = noSound(t, s);
     } catch (const Mistake& e) {
         m = {decode(e.text), true, e.line, e.column};
@@ -246,11 +249,82 @@ inline void App::toggle(int at) {
     }
     string part = partOf(blockText(b));
     auto it = playing.find(part);
-    if (part.empty() || it == playing.end() || player.state() == Player::STOPPED) { runBlock(at); return; }
+    if (part.empty() || it == playing.end() || player.state() == Player::STOPPED) {
+        if (!part.empty()) writeWord(part, U"mute", false);
+        if (findPart(part, b)) at = b.first;
+        runBlock(at);
+        return;
+    }
     settle();
     since = player.bar();
-    it->second = !it->second;
-    player.mute(part, it->second);
+    const bool on = !quieted(part);
+    away.erase(part);                         // it plays, though the scene doesn't have it
+    lastEdit = 0;                             // one undo for each
+    writeWord(part, U"mute", on);
+    hush();
+}
+
+// Who is heard, from what the code says and which scene plays.
+inline void App::hush() {
+    auto codes = [&](const std::map<string, Text>& more) {
+        std::map<string, Text> all;
+        for (auto& p : playing) { auto it = known.find(p.first); all[p.first] = it == known.end() ? Text() : it->second; }
+        for (auto& p : more) all.emplace(p.first, p.second);
+        return all;
+    };
+    for (auto& p : silenced(codes({}), away)) {
+        const bool silent = p.second && !(trial && trial->parts.count(p.first));       // what is tried is heard
+        player.mute(p.first, playing[p.first] = silent);
+    }
+    if (!cueing) return;
+    std::map<string, Text> coming;
+    for (const string& part : cueing->parts) { auto it = cueing->known.find(part); if (it != cueing->known.end()) coming[part] = it->second; }
+    const std::map<string, Text> all = codes(coming);
+    std::set<string> out;
+    for (auto& p : all) if (std::find(cueing->parts.begin(), cueing->parts.end(), p.first) == cueing->parts.end()) out.insert(p.first);
+    player.muteCued(silenced(all, out));
+}
+
+// In the code as it stands, and in the code that plays, which may be an older one.
+inline void App::writeWord(const string& part, const Text& word, bool on) {
+    Block b;
+    if (findPart(part, b)) {
+        const Text before = blockText(b);
+        if (saysWord(before, word) != on) {
+            if (!trial) remember('m');
+            const int top = scroll < int(layout.size()) ? layout[size_t(scroll)].line : 0, at = setWord(lines, b.first, word, on);
+            if (at <= top && top) scroll = std::max(0, scroll + (on ? 1 : -1));      // what is on the screen stays there
+            if (line >= at) line = std::max(line + (on ? 1 : -1), 0);
+            col = std::min(col, int(lines[size_t(line)].size()));
+            anchor.line = -1;
+            changed = now();
+            findPart(part, b);
+            auto m = messages.find(before);
+            if (m != messages.end()) { const Message old = m->second; messages.erase(m); messages[blockText(b)] = old; }
+        }
+    }
+    if (trial) {                              // it stays when what is tried goes
+        for (int i = 0; i < int(trial->lines.size()); i++)
+            if (!trial->lines[size_t(i)].empty() && trial->lines[size_t(i)][0] != U' ' && partOf(trial->lines[size_t(i)]) == part) { setWord(trial->lines, i, word, on); break; }
+        auto t = trial->known.find(part);
+        if (t != trial->known.end()) t->second = withWord(t->second, word, on);
+    }
+    auto it = known.find(part);
+    if (it != known.end() && saysWord(it->second, word) != on) evaluate(withWord(it->second, word, on), true);
+}
+
+// After undo: what was said about who is heard counts at once.
+inline void App::obeyWords() {
+    const std::map<string, bool> all = playing;
+    for (auto& p : all) {
+        Block b;
+        auto it = known.find(p.first);
+        if (it == known.end() || !findPart(p.first, b)) continue;
+        Text t = it->second;
+        for (const char32_t* word : {U"mute", U"solo"}) t = withWord(t, word, saysWord(blockText(b), word));
+        auto bare = [](const Text& code) { return withWord(withWord(code, U"mute", false), U"solo", false); };
+        if (t != it->second) evaluate(bare(t) == bare(blockText(b)) ? blockText(b) : t, true);
+    }
 }
 
 inline void App::stopAll() {
@@ -283,7 +357,10 @@ inline void App::playPause() {
         for (const Text& t : all) if (partOf(t).empty()) evaluate(t);
         const auto scenes = sceneList();
         if (!scenes.empty()) goScene(scenes[0].second);        // with scenes, a piece starts with the first
-        else for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
+        else {
+            std::stable_partition(all.begin(), all.end(), [](const Text& t) { return saysWord(t, U"solo"); });      // or the others would be heard for a moment
+            for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
+        }
         if (playing.empty() && scenes.empty()) say(U"there is no part to play yet");
     }
 }
@@ -304,7 +381,7 @@ inline string App::nameOf(const Text& block) {
 // Call before a change, and now and then: remembers what has played long enough.
 inline void App::settle() {
     if (playing.empty() || player.state() != Player::PLAYING || player.bar() - since < 8) return;
-    safe = {known, playing, player.tempo(), scene};
+    safe = {known, playing, away, player.tempo(), scene};
     for (auto it = safe.code.begin(); it != safe.code.end();)          // only what sounds, and what it needs
         it = it->first == "tempo" || it->first == "scale" || it->first == "global" || it->first.compare(0, 6, "synth ") == 0 || it->first == "scene " + scene || playing.count(it->first) ? std::next(it) : safe.code.erase(it);
 }
@@ -327,7 +404,7 @@ inline void App::backToSafety() {
     remember('x');
     dirtyKnob = false;
     while (!keysDown.empty()) letGo(keysDown.begin()->first);
-    soloPart.clear();
+    cameBack.clear();
     player.uncue();
     cueing.reset();
     for (auto& code : back.code) {
@@ -356,6 +433,7 @@ inline void App::backToSafety() {
         if (blockAt(i, b) && b.first == i && back.code.count(nameOf(lines[i]))) all.push_back(blockText(b));
     std::map<string, Change> changes;
     scene = back.scene;
+    away = back.away;
     for (const Text& t : all) {
         if (!partOf(t).empty()) continue;
         if (sceneOf(t.substr(0, t.find(U'\n'))).empty()) { evaluate(t); continue; }
@@ -363,7 +441,9 @@ inline void App::backToSafety() {
     }
     player.sceneChanges(changes);
     for (const Text& t : all) if (!partOf(t).empty()) evaluate(t);
-    for (auto& p : back.playing) { playing[p.first] = p.second; player.mute(p.first, p.second); }
+    for (auto& p : back.playing) playing.emplace(p.first, p.second);
+    away = back.away;
+    hush();
     since = player.bar();
     if (page == SOUND_PAGE || page == LIBRARY_PAGE) { page = CODE_PAGE; screen.uncover(); }
     say(U"back to what played before");
@@ -381,6 +461,7 @@ inline void App::hearLights() {
     for (const Hit& h : player.hits()) if ((h.synth == patch.name || (h.synth == "preview0" && !draft.part.empty())) && hits.size() < 1000) hits.push_back(h);
     for (auto& bad : player.troubles()) {
         playing.erase(bad.first);
+        hush();
         since = player.bar();
         Block b;
         for (int i = 0; i < int(lines.size()); i++)

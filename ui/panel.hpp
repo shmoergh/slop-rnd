@@ -171,15 +171,23 @@ inline void App::letGo(int as) {
 // Only this part, until it is asked for once more.
 inline void App::solo(const string& part) {
     settle();
-    if (soloPart == part) {
-        for (auto& p : playing) if (beforeSolo.count(p.first)) player.mute(p.first, p.second = beforeSolo[p.first]);
-        soloPart.clear();
+    since = player.bar();
+    lastEdit = 0;                             // one undo for all of it
+    if (alone(part)) {
+        if (cameBack == part) away.insert(part);
+        cameBack.clear();
+        writeWord(part, U"solo", false);
+        hush();
         return;
     }
-    if (soloPart.empty()) beforeSolo = playing;
-    soloPart = part;
-    if (!playing.count(part)) { Block b; if (findPart(part, b)) runBlock(b.first); }
-    for (auto& p : playing) player.mute(p.first, p.second = p.first != part);
+    if (!playing.count(part) || player.state() == Player::STOPPED) { Block b; if (findPart(part, b)) runBlock(b.first); }
+    std::vector<string> alsoNot;
+    for (const Shape::Unit* u : shape().all(Shape::PART)) if (u->name != part) alsoNot.push_back(u->name);
+    for (const string& other : alsoNot) writeWord(other, U"solo", false);
+    if (!cameBack.empty()) away.insert(cameBack);
+    cameBack = away.erase(part) ? part : "";
+    writeWord(part, U"solo", true);
+    hush();
 }
 
 // The third tap sets the tempo, more make it finer. It is written in the code.

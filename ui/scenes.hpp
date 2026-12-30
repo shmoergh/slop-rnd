@@ -88,6 +88,9 @@ inline void App::startScene(const Text& t, const Program& p) {
     next->text = t;
     next->since = now();
     const Player::State state = playing.empty() ? Player::SILENT : player.state();
+    std::map<string, Text> codes;
+    for (const string& part : next->parts) codes[part] = next->known.count(part) ? next->known[part] : known[part];
+    for (auto& p : silenced(codes, {})) cue.parts[p.first].muted = p.second;
     player.cue(std::move(cue));
     cueing = std::move(next);
     if (state == Player::SILENT || state == Player::STOPPED) enterScene();
@@ -96,17 +99,19 @@ inline void App::startScene(const Text& t, const Program& p) {
 // The bar has come: the sound has changed already.
 inline void App::enterScene() {
     const std::unique_ptr<Cueing> c = std::move(cueing);
-    for (auto& p : playing) p.second = true;
+    away.clear();
+    for (auto& p : playing) if (std::find(c->parts.begin(), c->parts.end(), p.first) == c->parts.end()) away.insert(p.first);
     for (const string& part : c->parts) {
         if (!playing.count(part)) {
             if (c->known.count(part)) known[part] = c->known[part];
             uses[part] = c->uses[part];
         }
-        playing[part] = false;
+        playing.emplace(part, false);
     }
     known["scene " + c->scene] = c->text;
     scene = c->scene;
-    soloPart.clear();
+    cameBack.clear();
+    hush();
     since = player.bar();
 }
 

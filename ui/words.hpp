@@ -51,7 +51,7 @@ inline const std::vector<Help>& helps() {
         {H::NOTES, "add", "higher shift", "Up by steps of the scale. A pattern makes a melody out of a riff.", {"add 2", "add <0 2 4>"}},
 
         // ---- how it sounds
-        {H::EFFECTS, "gain", "volume vol loud level quiet", "How loud. 1 is as the sound was made. Small steps are heard: .8 is clearly quieter.", {"gain .8", "gain [1 .7 .9 .7]*4", "gain * .8"}},
+        {H::EFFECTS, "gain", "volume vol loud level quiet", "How loud. 1 is as the sound was made. .9 is 4 dB quieter, .7 is 12 and .5 is 24.", {"gain .8", "gain [1 .7 .9 .7]*4", "gain * .8"}},
         {H::EFFECTS, "pan", "left right stereo", "Where from: 0 is left, .5 the middle, 1 right.", {"pan .3", "pan 0 1", "pan sine 0 to 1 over 4"}},
         {H::EFFECTS, "lpf", "cutoff filter lowpass dark muffled", "Takes away what is above this frequency. Low numbers sound dark.", {"lpf 800", "lpf sine 200 to 4000 over 8", "lpf knob 1 200 to 4000"}},
         {H::EFFECTS, "res", "resonance lpq filter squelch acid", "Makes the lpf whistle at its edge, from 0 to about .5.", {"res .3", "res <.1 .4>"}},
@@ -74,6 +74,8 @@ inline const std::vector<Help>& helps() {
         {H::EFFECTS, "decay", "envelope", "How many seconds a note takes to fall after its start.", {"decay .2"}},
         {H::EFFECTS, "release", "fade envelope tail", "How many seconds a note takes to die away.", {"release .5"}},
         {H::EFFECTS, "compress", "compressor punch even loud", "Evens out how loud a part is, from 0 to 1. attack and release can go under it.", {"compress .4"}},
+        {H::EFFECTS, "mute", "silent quiet off", "The part is silent, and goes on counting. M in the mixer writes this and takes it away.", {"mute"}},
+        {H::EFFECTS, "solo", "alone only", "Only this part is heard. S in the mixer writes this and takes it away.", {"solo"}},
         {H::EFFECTS, "sidechain", "duck pump dip", "How far the part goes down at every note of the one that has sidechain control.", {"sidechain .5", "sidechain control"}},
         {H::EFFECTS, "shape", "drive distortion overdrive warm", "Drives the sound, from warm to harsh. Stay below 1.", {"shape .4"}},
         {H::EFFECTS, "distort", "dist distortion fuzz", "A harsh distortion.", {"distort .3"}},

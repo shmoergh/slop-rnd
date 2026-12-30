@@ -201,7 +201,8 @@ private:
     int pressed = -1;                         // the button to light up
     double pressedUntil = 0;
     std::map<Text, Message> messages;         // by the text of their block
-    std::map<string, bool> playing;           // part -> muted
+    std::map<string, bool> playing;           // part -> silent, for any reason
+    std::set<string> away;                    // the ones that are silent because the scene doesn't have them
     double cpu = -1, cpuTime = -10;
     static constexpr int MINUTE = 16;          // bars for the last minute
     std::array<float, MINUTE> loads{};
@@ -266,13 +267,20 @@ private:
     void begin();
     void runBlock(int at);
     void toggle(int at);
+    // Mute and solo are words in the code. What they and the scene mean together is worked out in hush().
+    void hush();
+    Playing left() const { Playing all; for (auto& p : playing) all[p.first] = away.count(p.first); return all; }
+    bool quieted(const string& part) const { auto k = known.find(part); return away.count(part) || (k != known.end() && saysWord(k->second, U"mute")); }
+    bool alone(const string& part) const { auto k = known.find(part); return !away.count(part) && k != known.end() && saysWord(k->second, U"solo"); }
+    void writeWord(const string& part, const Text& word, bool on);
+    void obeyWords();
     void replaceBlock(const Block& b, const Text& t);
     void playPause();
     void stopAll();
 
     // The code of everything that is known to the sound, by part, "synth NAME",
     // "scene NAME" or "tempo". The last one that played for 8 bars is the safe one.
-    struct Version { std::map<string, Text> code; std::map<string, bool> playing; double tempo = 0; string scene; };
+    struct Version { std::map<string, Text> code; std::map<string, bool> playing; std::set<string> away; double tempo = 0; string scene; };
     std::map<string, Text> known;
     Version safe;
     double since = 0;                         // the bar of the last change
@@ -503,8 +511,7 @@ private:
     std::map<int, Down> keysDown;             // by number, 0 for one from a terminal
     std::map<Text, std::shared_ptr<const Key>> keyCache;
     std::vector<double> taps;
-    std::map<string, bool> beforeSolo;
-    string soloPart;
+    string cameBack;                          // the part that solo brought into a scene without it
 
     struct KeyJob { std::shared_ptr<const Key> key; int line; };    // no key when it has a mistake
     std::map<int, KeyJob> programmed();
@@ -815,6 +822,7 @@ private:
         string piece, label;
         std::vector<Text> lines;
         Playing playing;
+        std::set<string> away;
         string scene;
         std::map<string, Text> known;
         std::map<string, std::vector<string>> uses;
@@ -851,6 +859,7 @@ private:
     void shelfTap(int x, int y);
     static string when(time_t at);
     static std::vector<string> partsIn(const string& code);
+    static Playing heardIn(const Shelf::Take& t);
     void drawShelf();
     // ---- drawing
 

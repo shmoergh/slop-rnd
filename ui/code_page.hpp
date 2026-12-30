@@ -11,6 +11,7 @@ inline void App::undo(bool again) {
     if (trial) { if (!again) dropTrial(); return; }        // what is only being tried goes first
     if (!(again ? Editor::redo() : Editor::undo())) return;
     takePlaces();
+    obeyWords();
     Block b;                                  // what the dials did is heard at once, so taking it back is too
     auto it = known.find("global");
     if (it != known.end() && it->second == dialed && globalBlock(b)) evaluate(dialed = blockText(b), true);

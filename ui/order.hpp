@@ -7,7 +7,9 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -102,6 +104,78 @@ inline std::vector<Text> withLoudness(std::vector<Text> part, double value, int&
         part.insert(part.begin() + added, Text(indent, U' ') + (is.kind == Loudness::PATTERN ? U"gain * " : U"gain ") + number);
     }
     return part;
+}
+
+// The sound engine takes "gain" to the fourth power, so .5 is not half as loud but 24 dB quieter.
+inline std::string decibels(double gain) {
+    if (gain <= 0) return "off";
+    const double db = std::round(80 * std::log10(gain) * 10) / 10;
+    return (db > 0 ? "+" : "") + writeNumber(db == 0 ? 0 : db);
+}
+
+// ---- mute and solo: a line with only that word, right under the name of the part
+
+inline bool saysAlone(const Text& line, size_t indent, const Text& word) {
+    const std::string l = plain(line);
+    const size_t at = l.find_first_not_of(' ');
+    if (at != indent || line.compare(at, word.size(), word) != 0) return false;
+    const size_t rest = l.find_first_not_of(' ', at + word.size());
+    return rest == std::string::npos || (rest > at + word.size() && l[rest] == '#');
+}
+
+// Whether the part that starts at "first" says it.
+inline bool saysWord(const std::vector<Text>& all, int first, const Text& word) {
+    size_t indent = 0;
+    for (size_t i = size_t(first) + 1; i < all.size() && (blank(all[i]) || all[i][0] == U' '); i++) {
+        if (blank(all[i])) continue;
+        if (!indent) indent = all[i].find_first_not_of(U' ');
+        if (saysAlone(all[i], indent, word)) return true;
+    }
+    return false;
+}
+
+// Writes it there or takes it away. The line that came or went, or -1.
+inline int setWord(std::vector<Text>& all, int first, const Text& word, bool on) {
+    if (saysWord(all, first, word) == on) return -1;
+    size_t indent = 0;
+    int changed = -1;
+    for (size_t i = size_t(first) + 1; i < all.size() && (blank(all[i]) || all[i][0] == U' '); i++) {
+        if (blank(all[i])) continue;
+        if (!indent) indent = all[i].find_first_not_of(U' ');
+        if (on) break;
+        if (saysAlone(all[i], indent, word)) { changed = int(i); all.erase(all.begin() + long(i--)); }
+    }
+    if (!on) return changed;
+    all.insert(all.begin() + first + 1, Text(indent ? indent : 2, U' ') + word);
+    return first + 1;
+}
+
+inline std::vector<Text> linesOf(const Text& t) {
+    std::vector<Text> all;
+    for (size_t at = 0; at < t.size();) {
+        const size_t end = std::min(t.find(U'\n', at), t.size());
+        all.push_back(t.substr(at, end - at));
+        at = end + 1;
+    }
+    return all;
+}
+inline bool saysWord(const Text& block, const Text& word) { return saysWord(linesOf(block), 0, word); }
+inline Text withWord(const Text& block, const Text& word, bool on) {
+    std::vector<Text> all = linesOf(block);
+    setWord(all, 0, word, on);
+    Text t;
+    for (const Text& l : all) t += l + U"\n";
+    return t;
+}
+
+// Which parts are silent. "away" are the ones that the scene doesn't have. When
+// one that it has says solo, only that is heard, whatever else is said.
+inline std::map<std::string, bool> silenced(const std::map<std::string, Text>& code, const std::set<std::string>& away) {
+    std::map<std::string, bool> all;
+    std::set<std::string> alone;
+    for (auto& p : code) if (!away.count(p.first) && saysWord(p.second, U"solo")) alone.insert(p.first);
+    for (auto& p : code) all[p.first] = alone.empty() ? away.count(p.first) || saysWord(p.second, U"mute") : !alone.count(p.first);
+    return all;
 }
 
 // ---- which part makes the others dip

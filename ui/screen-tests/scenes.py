@@ -51,7 +51,7 @@ go('\x13',w=.3)                                    # a take of the drop with the
 print(open(glob.glob(u.root+'/takes/t/*')[0]).readline().strip())
 go('\x1b[15~'); ok(now()=='hoover','a scene with a part that is not there',now()); u.pic('missing')
 go('\x1bOS',w=.05); go('\x1bOQ'); ok(now()=='hh hoover~','two quickly: the last counts',now())
-go('\x1bOS',w=.05); go('\x1b.',w=.3); ok(now()=='','stop'); go('\x10',w=.4); ok(now()=='bass3 bd hh','stopped on the way, then play',now())
+go('\x1bOS',w=.05); go('\x1b.',w=.3); ok(now()=='','stop'); go('\x10',w=.4); ok(now()=='bass3 hh','stopped on the way, then play, and what is muted stays muted',now()); go('\x1bOR',w=.4); ok(now()=='bass3 bd hh','the key brings it back',now())
 go('\x10',w=.2); ok(now()=='','pause'); go('\x1bOQ'); ok(now()=='hh hoover~','from a pause',now())
 # take comes back with its scene
 go('\x06',w=.3); u.tap(150,200,.2); u.pic('take'); go('\r',w=2.6); ok(now()=='bass3 hh','the take, kick muted',now()); u.pic('taken'); go('\x1b',w=.2)

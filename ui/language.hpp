@@ -166,7 +166,7 @@ static const std::map<std::string, std::map<std::string, std::string>> DETAILS =
     {"compress", {{"attack", "compattack"}, {"release", "comprelease"}}}, {"sidechain", {{"release", "siderelease"}}}};
 static const std::set<std::string> CHANGES = {
     "fast", "slow", "hurry", "reverse", "rev", "palindrome", "early", "late", "swing", "repeat", "ply", "iter", "drop", "echo", "chop",
-    "striate", "slice", "steps", "linger", "shuffle", "scramble", "mask", "loopat", "octave", "transpose", "add"};
+    "striate", "mute", "solo", "slice", "steps", "linger", "shuffle", "scramble", "mask", "loopat", "octave", "transpose", "add"};
 static const std::set<std::string> SOURCES = {"sound", "notes", "note", "chords", "chord", "n", "rhythm", "euclid", "scale", "root"};
 static const std::set<std::string> MOVEMENTS = {"sine", "cosine", "saw", "isaw", "tri", "square", "rand", "drift", "knob"};
 
@@ -1042,6 +1042,13 @@ private:
             });
             hits = filter(hits, [](const Event& e) { return !e.atom.off(); });
             return [=](Pattern p) { return sample(hits, p, [](Event& e, const Event& o) { e.controls = o.controls; }); };
+        }
+
+        // Who is heard is not up to the pattern, see silenced()
+        if (w == "mute" || w == "solo") {
+            if (nested) fail(w + " goes right under the name of a part", l.line, l.indent);
+            numbers(l, 0, 0);
+            return [](Pattern p) { return p; };
         }
 
         // Pitch

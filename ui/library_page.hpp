@@ -168,8 +168,8 @@ inline void App::hear(const std::set<string>& parts) {
         auto was = known.find(part);
         const bool on = playing.count(part) && !playing[part];
         if (!on || was == known.end() || was->second != blockText(b)) evaluate(blockText(b));
-        if (playing.count(part) && playing[part]) player.mute(part, playing[part] = false);
     }
+    hush();
 }
 
 inline void App::dropTrial() {
@@ -192,13 +192,14 @@ inline void App::dropTrial() {
             continue;
         }
         evaluate(code->second, true);
-        player.mute(part, playing[part] = was->second);
     }
+    hush();
     if (t->state == Player::STOPPED || t->state == Player::SILENT) {
         stopAll();
         if (t->state == Player::SILENT) {
             for (auto& p : playing) player.drop(p.first);
             playing.clear();
+            away.clear();
             scene.clear();
         }
     } else if (t->state == Player::PAUSED && player.state() == Player::PLAYING) playPause();
@@ -208,6 +209,8 @@ inline void App::takeTrial() {
     if (!trial) return;
     const std::unique_ptr<Trial> t = std::move(trial);
     changed = now();
+    for (const string& part : t->parts) { away.erase(part); writeWord(part, U"mute", false); }       // it was heard, and still is
+    hush();
     // The scene that plays has the new parts from now on
     for (const string& part : t->parts) {
         const Shape::Unit* u = scene.empty() ? nullptr : shape().find(Shape::SCENE, scene);

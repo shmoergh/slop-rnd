@@ -1006,6 +1006,36 @@ static std::string tidy(const std::string& code) {
     }
     return a == b ? joined(is) : "lines are lost";
 }
+static void testWords() {
+    const Text kick = U"kick: bd*4\n  gain .8\n    \n  every 2\n    fast 2\n";
+    auto on = [](const Text& t, const Text& w) { return saysWord(t, w) ? std::string("on") : std::string("off"); };
+    same(on(kick, U"mute"), "off", "not muted");
+    const Text silent = withWord(kick, U"mute", true);
+    same(encode(silent.substr(0, 27)), "kick: bd*4\n  mute\n  gain .8", "mute goes under the name");
+    same(on(silent, U"mute") + on(silent, U"solo"), "onoff", "muted");
+    same(encode(withWord(silent, U"mute", false)), encode(kick), "and goes without a trace");
+    same(encode(withWord(U"a: bd\n", U"solo", true)), "a: bd\n  solo\n", "a part of one line");
+    same(encode(withWord(U"a\n      sound bd\n", U"solo", true)), "a\n      solo\n      sound bd\n", "as far in as the others");
+    same(on(U"a: bd\n  # mute\n", U"mute") + on(U"a: bd\n  mute # for now\n", U"mute") + on(U"a: bd\n  every 2\n    mute\n", U"mute") + on(U"a: mute\n", U"mute") + on(U"a: bd\n  muted\n", U"mute"), "offonoffoffoff", "what counts as mute");
+    same(play("a: bd\n  mute\n  room .2", ""), play("a: bd\n  room .2", ""), "the pattern goes on");
+    same(play("a: bd\n  mute .5", ""), "line 2.8: mute needs nothing after it", "mute alone");
+    same(play("a: bd\n  every 2\n    solo", ""), "line 3.5: solo goes right under the name of a part", "too far in");
+
+    auto heard = [](const std::map<std::string, Text>& code, const std::set<std::string>& away) {
+        std::string all;
+        for (auto& p : silenced(code, away)) if (!p.second) all += p.first;
+        return all;
+    };
+    const Text plays = U"x: bd\n", mute = U"x: bd\n  mute\n", solo = U"x: bd\n  solo\n", both = U"x: bd\n  mute\n  solo\n";
+    same(heard({{"a", plays}, {"b", mute}, {"c", plays}}, {}), "ac", "one is muted");
+    same(heard({{"a", plays}, {"b", mute}, {"c", solo}}, {}), "c", "one alone");
+    same(heard({{"a", solo}, {"b", mute}, {"c", solo}}, {}), "ac", "two alone");
+    same(heard({{"a", plays}, {"b", both}}, {}), "b", "alone though it is muted");
+    same(heard({{"a", plays}, {"b", mute}, {"c", solo}}, {"c"}), "a", "alone, but not in this scene");
+
+    same(decibels(1) + " " + decibels(1.5) + " " + decibels(.5) + " " + decibels(.8) + " " + decibels(0), "0 +14.1 -24.1 -7.8 off", "dB");
+}
+
 static void testOrder() {
     const std::string piece = "tempo 90\n\nsynth x\n  saw\n\n# low\nsynth low\n  sine\n\nbass\n  sound low\n\nlead: low*4\nkick: bd";
     same(tidy(piece), "tempo 90//bass/  sound low/# low/synth low/  sine//lead: low*4/kick: bd//synth x/  saw", "sounds go under their parts");
@@ -1181,6 +1211,7 @@ int main() {
     same(play("a: <bd cp]", ""), "line 1.10: this ] should be a >", "wrong bracket");
 
     testOrder();
+    testWords();
 
     printf("%d passed, %d failed\n", passed, failed);
     return failed > 0;
