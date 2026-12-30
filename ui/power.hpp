@@ -11,6 +11,7 @@ static constexpr double FALL = 0.45, CLOSE = 0.3;      // to a line, and to a po
 inline void App::askOff() {
     if (leaving != STAYING) { if (leaving == ASKING) stay(); return; }
     skipAnimation();
+    showSheet(false);
     if (trial) takeTrial();
     if (dirtyKnob) runKnob();
     save();

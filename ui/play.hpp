@@ -128,12 +128,13 @@ inline void App::evaluate(const Text& t, bool quietly) {
             if (player.state() == Player::STOPPED) { playing.clear(); away.clear(); scene.clear(); }      // it does the same
             if (playing.emplace(p.part, false).second) away.erase(p.part);
             known[p.part] = t;
+            uses[p.part].assign(p.sounds.begin(), p.sounds.end());
             hush();                               // the others first, if it is to be heard alone
             player.play(p.part, p.pattern, runs, false, playing[p.part]);
         }
         known[p.part] = t;
-        hush();
         uses[p.part].assign(p.sounds.begin(), p.sounds.end());
+        hush();
         since = player.bar();
         for (const string& s : p.sounds) if (m.text.empty() && !synths.count(s) && !soundExists(s)) m = noSound(t, s);
     } catch (const Mistake& e) {
@@ -265,6 +266,41 @@ inline void App::toggle(int at) {
 }
 
 // Who is heard, from what the code says and which scene plays.
+inline std::set<string> App::effectsOf(const Text& code, const std::vector<string>& sounds, const std::map<string, Text>& known) const {
+    std::set<string> all = sharedEffects(code);
+    for (const string& s : sounds) {           // and those in the synths that it plays
+        auto it = known.find("synth " + s);
+        if (it == known.end()) continue;
+        for (const string& e : sharedEffects(it->second)) all.insert(e);
+    }
+    return all;
+}
+
+inline void App::tellEffects() {
+    std::set<string> wet;
+    std::map<string, std::set<string>> has;
+    auto look = [&](const std::map<string, Text>& codes, std::map<string, std::vector<string>>& sounds) {
+        for (auto& p : codes) {
+            if (p.second.empty() || partOf(p.second).empty()) continue;
+            has[p.first] = effectsOf(p.second, sounds[p.first], known);
+            if (!has[p.first].empty()) wet.insert(p.first);
+        }
+    };
+    if (cueing) look(cueing->known, cueing->uses);
+    look(known, uses);
+    player.effects(wet);
+    const auto groups = player.sharing();
+    string now_;
+    for (auto& g : groups) now_ += listed(g) + ";";
+    if (now_ == sharedNow) return;
+    sharedNow = now_;
+    if (groups.empty()) return;
+    std::set<string> what;
+    for (const string& n : groups[0]) for (const string& e : has[n]) what.insert(e);
+    say(decode(listed(groups[0]) + " share their " + listed({what.begin(), what.end()}) + (groups.size() > 1 ? ", and more parts do too" : "")));
+    hintUntil = now() + 8;
+}
+
 inline void App::hush() {
     auto codes = [&](const std::map<string, Text>& more) {
         std::map<string, Text> all;
@@ -276,6 +312,7 @@ inline void App::hush() {
         const bool silent = p.second && !(trial && trial->parts.count(p.first));       // what is tried is heard
         player.mute(p.first, playing[p.first] = silent);
     }
+    tellEffects();
     if (!cueing) return;
     std::map<string, Text> coming;
     for (const string& part : cueing->parts) { auto it = cueing->known.find(part); if (it != cueing->known.end()) coming[part] = it->second; }
@@ -536,6 +573,7 @@ inline void App::everySecond() {
         known.erase("global");
         player.global({});
     }
+    if (started) tellEffects();
     if (started) player.turned();             // in case the sound engine has started again
     sockaddr_in to{};
     to.sin_family = AF_INET;

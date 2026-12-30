@@ -419,6 +419,50 @@ static void testArrival() {
     same(sounds("oh").empty() ? "none" : show(sounds("oh")[0].bar), "1", "and goes on");
 }
 
+// More parts than sets of effects.
+static void testSharing() {
+    Engine engine;
+    Player player(engine.port(), engine.port());
+    auto name = [](int i) { return "p" + std::to_string(i); };
+    auto play = [&](int i) { player.play(name(i), Compiler::compile({name(i) + ": hh"}).pattern, i); };
+    auto orbits = [&](int n) { std::set<int> all; for (int i = 0; i < n; i++) all.insert(player.orbit(name(i))); return std::to_string(all.size()); };
+    auto shared = [&] { std::string s; for (auto& g : player.sharing()) s += listed(g) + ";"; return s; };
+    player.effects({"p0", "p1", "p13"});
+    for (int i = 0; i < 12; i++) play(i);
+    same(orbits(12), "12", "twelve parts have a set each");
+    const int first = player.orbit("p0"), second = player.orbit("p1");
+    play(12);
+    same(orbits(13) + shared(), "12", "the next one goes to one without effects");
+    play(13);
+    same(shared(), "", "one with effects gets a set of its own");
+    same(std::to_string(player.orbit("p0")) + std::to_string(player.orbit("p1")), std::to_string(first) + std::to_string(second), "and the others with effects stay where they are");
+    player.effects({"p0", "p1", "p13", "p12"});
+    same(shared(), "", "also when it gets effects later");
+    std::set<std::string> all;
+    for (int i = 0; i < 14; i++) all.insert(name(i));
+    player.effects(all);
+    same(std::to_string(player.sharing().size()), "2", "too many with effects have to share");
+    player.mute("p3", true);
+    player.mute("p4", true);
+    player.effects(all);
+    same(shared(), "", "but not with parts that are silent");
+    player.mute("p3", false);
+    player.mute("p4", false);
+    for (int i = 0; i < 2; i++) player.drop(name(i));
+    player.effects(all);
+    same(shared(), "", "a set that is free again is used");
+    // All at once
+    Arrival a;
+    for (int i = 0; i < 16; i++) a.parts["q" + std::string(1, char('a' + i))] = arriving("q: hh", i);
+    a.wet = {"qa", "qb", "qc", "qd", "qe", "qf", "qg", "qh", "qi", "qj", "qp"};
+    player.stop();
+    player.arrive(a);
+    same(shared(), "", "five without effects share one set");
+    same(listed({"a"}) + "/" + listed({"a", "b"}) + "/" + listed({"a", "b", "c"}), "a/a and b/a, b and c", "a list in words");
+    const auto what = [](const char* t) { std::string s; for (auto& e : sharedEffects(decode(t))) s += e + ";"; return s; };
+    same(what("room: bd*4\n  gain 1 # delay\n  sometimes: size .5\n  compress .4\n"), "compress;room;", "which effects a part uses");
+}
+
 // Removing, and a copy that goes away and comes back.
 static void testStick() {
     char folder[] = "/tmp/slop2-stick-XXXXXX";
@@ -1124,6 +1168,7 @@ int main() {
     testArrival();
     testShelf();
     testStick();
+    testSharing();
     testKnobs();
     testSockets();
     testKeys();

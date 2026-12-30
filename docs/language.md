@@ -161,6 +161,13 @@ bass
   `sidechain control`, every other part with `notes` or `chords` gets this line. Change it
   or delete it as you like. Beats dip only if you write it there.
 
+### More than twelve parts
+
+There are twelve sets of `room`, `delay`, `compress` and `sidechain`. When more parts are heard at
+once, those without any of these share a set, which changes nothing in their sound. Only when more than
+twelve use them do two parts change each other's effects, and then the screen says which.
+They still share a level in the mixer when they share a set.
+
 ### Mute and solo
 
 ```

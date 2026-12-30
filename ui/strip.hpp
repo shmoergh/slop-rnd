@@ -432,6 +432,7 @@ inline void App::hold() {
     const Grip g = grip;
     grip = {};
     if (g.kind == Grip::TILE && g.name.empty()) return;
+    knowsHold();
     const Shape::Kind kind = g.kind == Grip::TILE ? Shape::SCENE : g.kind == Grip::NAME ? Shape::PART : Shape::SOUND;
     const Shape::Unit* u = shape().find(kind, g.name);
     if (!u) return;

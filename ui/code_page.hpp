@@ -40,6 +40,7 @@ inline void App::keys() {
 inline size_t App::key(const string& s) {
     unsigned char c = s[0];
     if (leaving && c == 27 && !(s.size() > 1 && (s[1] == 'q' || s[1] == '\r'))) { if (leaving == ASKING) stay(); return s.size(); }
+    if (sheet && (c != 27 || s.size() == 1)) { showSheet(false); if (c >= 32 || c == 27 || c == '\r') return 1; }
     if (c == 27) {
         if (s.size() == 1) {                                          // Escape alone
             if (page == FILES_PAGE && shelfKey(KeyPress::ESCAPE, 0)) {}
@@ -148,6 +149,7 @@ inline void App::keyPressed(const KeyPress& k) {
     }
     if (!k.down) return;
     skipAnimation();
+    if (sheet && !leaving && k.code) { if (k.repeat) return; showSheet(false); if (!k.ctrl) return; }
     if (k.ctrl && k.base == U'q') { if (!k.repeat) askOff(); return; }
     if (leaving && (k.repeat || leaveKey(k.sign ? int(KeyPress::ESCAPE) : k.code))) return;
     const bool enter = k.code == KeyPress::ENTER || k.code == KeyPress::PAD_ENTER, code = page == CODE_PAGE;
@@ -232,6 +234,7 @@ inline void App::fingerFrame() {
         if (!leaving) skipAnimation();
         if (leaving) { leaveFinger(); return; }
         if (finger.y < 64 && finger.x >= POWER_X - 6) { finger.fresh = finger.ours = false; askOff(); return; }
+        if (sheet) { finger.fresh = finger.ours = false; showSheet(false); return; }
         bool tab = finger.y < 64 && column < TABS[1] + 9;
         if (!tab && finger.y >= 64 && row < BOARD && (page == FILES_PAGE || page == LIBRARY_PAGE || (page == SOUND_PAGE && scanning))) {
             finger.fresh = finger.ours = false;
@@ -258,7 +261,7 @@ inline void App::fingerFrame() {
             return;
         }
     }
-    if (leaving) { finger.ours = false; return; }
+    if (leaving || sheet) { finger.ours = false; return; }
     if (page == FILES_PAGE) { shelfFinger(); return; }
     if (page == LIBRARY_PAGE) { libraryFinger(); return; }
     if (page == SOUND_PAGE) {
@@ -350,12 +353,15 @@ inline void App::fingerFrame() {
             if (g.kind != Grip::TILE) return;
             const Shape::Unit* u = shape().find(Shape::SCENE, g.name);
             if (g.name.empty()) newScene();
-            else if (u) goScene(u->first);
+            else if (u) { goScene(u->first); tellHold(U"hold a scene for more: copy, edit, remove"); }
             return;
         }
         Block b;
         if (!finger.moved && dragKnob < 0 && row >= knobTop() && here(b) && !synthOf(lines[b.first]).empty()) wantSound = true;
-        else if (!finger.moved && dragKnob < 0) tap(row, column);
+        else if (!finger.moved && dragKnob < 0) {
+            tap(row, column);
+            if (g.kind == Grip::NAME) tellHold(U"hold a name for more: copy, sound, keep, remove");
+        }
         if (dragKnob == MIX) runMix();
         dragKnob = -1;
     }
@@ -427,6 +433,7 @@ inline void App::press(int button) {
 
 // 0: the code, 1: the sound, 2: the scanner, 3: the files, 4: the library
 inline void App::turnPage(int to) {
+    showSheet(false);
     if (page == LIBRARY_PAGE) {
         if (to == 4) return;
         leaveLibrary();
@@ -542,12 +549,13 @@ inline void App::arrange() {
 
 inline void App::draw() {
     if (wantSound && !panel) openSound();
-    const int side = leaving ? 5 : page == CODE_PAGE ? 0 : page == LIBRARY_PAGE ? 1 : page == SOUND_PAGE ? 2 + scanning : 4;
+    const int side = leaving ? 6 : sheet ? 5 : page == CODE_PAGE ? 0 : page == LIBRARY_PAGE ? 1 : page == SOUND_PAGE ? 2 + scanning : 4;
     if (side != shownPage) { startTurn(side > shownPage); shownPage = side; }
     if (drawn < panelMoved + SLIDE) follow = true;
     if (playing.empty() || player.state() != Player::PAUSED) heldSince = 0;
     else if (!heldSince) heldSince = now();
     if (leaving) { drawLeaving(); screen.flush(false); return; }
+    if (sheet) { drawSheet(); screen.flush(false); return; }
     if (page == LIBRARY_PAGE) {
         screen.clear();
         drawHeader();

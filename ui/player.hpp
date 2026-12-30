@@ -40,6 +40,7 @@ struct Arrival {
     std::map<std::string, Change> scene;       // what the scene it is in does to its parts
     double tempo = 0;                          // 0: as it is
     Global global;
+    std::set<std::string> wet;                 // see Player::effects()
     bool fromStart = false;                    // from its first bar, or on with the count
 };
 
@@ -80,11 +81,11 @@ public:
         if (halted == PAUSED) goOn();
         if (!playing()) restart();
         Part& p = parts[name];
-        if (p.orbit < 0) p.orbit = freeOrbit();
         p.pattern = pattern;
         p.run = run;
         p.muted = muted;
         p.last = once ? asked.floor() + 1 : INT64_MAX;
+        share();
         wake.notify_all();
     }
 
@@ -195,6 +196,21 @@ public:
         std::lock_guard<std::mutex> hold(lock);
         auto it = parts.find(name);
         return it == parts.end() ? -1 : it->second.orbit;
+    }
+
+    // There are twelve sets of effects. These parts use theirs, so the others make
+    // room for them when there are more parts than sets.
+    void effects(const std::set<std::string>& names) {
+        std::lock_guard<std::mutex> hold(lock);
+        wet = names;
+        share();
+    }
+    // Parts that are heard and change the effects of each other, because no set was left.
+    std::vector<std::vector<std::string>> sharing() const {
+        std::lock_guard<std::mutex> hold(lock);
+        std::vector<std::vector<std::string>> all;
+        for (int o = 0; o < ORBITS; o++) if (clash(o)) all.push_back(heardOn(o));
+        return all;
     }
 
     void drop(const std::string& name) {
@@ -369,6 +385,8 @@ private:
     double cuedAt = 0;
     std::map<std::string, Change> scene;       // what the one that plays does to its parts
 
+    std::set<std::string> wet;                 // parts with effects that a whole set has
+
     mutable std::mutex lock, busLock;
     std::condition_variable wake;
     std::map<std::string, Part> parts;
@@ -430,16 +448,12 @@ private:
             auto was = parts.find(p.first);
             if (was != parts.end() && taken.insert(was->second.orbit).second) mine.orbit = was->second.orbit;
         }
-        // The others get a channel where nothing fades out, as long as there is one.
+        // The others get a set where nothing fades out, as long as there is one.
         std::set<int> fading;
         for (auto& p : parts) fading.insert(p.second.orbit);
-        for (auto& p : next) {
-            for (int pass = 0; pass < 2; pass++)
-                for (int o = 0; o < ORBITS && p.second.orbit < 0; o++)
-                    if (!taken.count(o) && (pass || !fading.count(o))) taken.insert(p.second.orbit = o);
-            if (p.second.orbit < 0) p.second.orbit = int(taken.size()) % int(ORBITS);
-        }
         parts = std::move(next);
+        wet = coming->all.wet;
+        share(fading);
         scene = coming->all.scene;
         for (auto& p : coming->patches) patches[p.first] = p.second;
         for (auto& k : coming->all.knobs) knobs.put(k.first, k.second);
@@ -457,13 +471,12 @@ private:
         for (auto& p : parts) { auto it = c.parts.find(p.first); p.second.muted = it == c.parts.end() || it->second.muted; }
         for (auto& p : c.parts) {
             if (parts.count(p.first)) continue;
-            const int orbit = freeOrbit();
             Part& mine = parts[p.first];
             mine.pattern = p.second.pattern;
             mine.run = p.second.run;
             mine.muted = p.second.muted;
-            mine.orbit = orbit;
         }
+        share();
         scene = c.changes;
         cuedAt = timeOf(asked);
     }
@@ -493,13 +506,74 @@ private:
         halted = PLAYING;
     }
 
-    int freeOrbit() const {
+    // ---- who has which set of effects
+
+    std::vector<std::string> heardOn(int orbit) const {
+        std::vector<std::string> all;
+        for (auto& p : parts) if (p.second.orbit == orbit && !p.second.muted) all.push_back(p.first);
+        return all;
+    }
+    bool dry(int orbit) const {
+        const std::vector<std::string> all = heardOn(orbit);
+        return std::none_of(all.begin(), all.end(), [&](const std::string& n) { return wet.count(n); });
+    }
+    // Every note sets the effects of its set, also a note without any.
+    bool clash(int orbit) const { return heardOn(orbit).size() > 1 && !dry(orbit); }
+
+    // A set that nobody has, or else one whose parts are all muted. Or -1.
+    int freeOrbit(const std::set<int>& fading) const {
+        for (int pass = 0; pass < 2; pass++)
+            for (int o = 0; o < ORBITS; o++)
+                if ((pass || !fading.count(o)) && std::none_of(parts.begin(), parts.end(), [&](auto& p) { return p.second.orbit == o; })) return o;
+        for (int o = 0; o < ORBITS; o++) if (heardOn(o).empty()) return o;
+        return -1;
+    }
+    // Of the sets that nobody uses the effects of, the one with the fewest parts. Or -1.
+    int leastDry(int but) const {
+        int best = -1;
         for (int o = 0; o < ORBITS; o++) {
-            bool taken = false;
-            for (auto& p : parts) taken = taken || p.second.orbit == o;
-            if (!taken) return o;
+            if (o == but || !dry(o)) continue;
+            const size_t n = heardOn(o).size();
+            if (best < 0 || n < heardOn(best).size()) best = o;
         }
-        return int(parts.size()) % int(ORBITS);
+        return best;
+    }
+
+    // Everyone gets a set. Those that have one keep it, unless a part with effects
+    // has to share: then parts without any move together.
+    void share(const std::set<int>& fading = {}) {
+        for (auto& p : parts) {
+            if (p.second.orbit >= 0) continue;
+            int o = freeOrbit(fading);
+            if (o < 0) o = leastDry(-1);
+            p.second.orbit = o < 0 ? int(parts.size()) % int(ORBITS) : o;
+        }
+        for (int tries = 0; tries < 64; tries++) {
+            bool moved = false;
+            for (int o = 0; o < ORBITS && !moved; o++) {
+                const std::vector<std::string> here = heardOn(o);
+                if (here.size() < 2) continue;
+                const int free = freeOrbit(fading);
+                const bool bad = clash(o);
+                if (free < 0 && !bad) continue;
+                // One without effects goes, if there is one
+                std::string goes = here.back();
+                for (const std::string& n : here) if (!wet.count(n)) goes = n;
+                int to = free;
+                if (to < 0 && !wet.count(goes)) to = leastDry(o);
+                if (to < 0 && wet.count(goes)) {       // two sets without effects become one
+                    const int from = leastDry(o), into = from < 0 ? -1 : leastDry(from);
+                    if (into >= 0) {
+                        for (const std::string& n : heardOn(from)) parts[n].orbit = into;
+                        to = from;
+                    }
+                }
+                if (to < 0) continue;
+                parts[goes].orbit = to;
+                moved = true;
+            }
+            if (!moved) return;
+        }
     }
 
     void loop() {

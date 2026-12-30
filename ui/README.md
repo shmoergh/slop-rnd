@@ -34,6 +34,7 @@ directly. `mockup.py` made the original design, `mockup-v1.png`.
 | `library_page.hpp` | The library, and trying things in the piece |
 | `sound_page.hpp` `scan_page.hpp` `files_page.hpp` `intro.hpp` | The other pages, and the start |
 | `power.hpp` | Turning it off |
+| `touches.hpp` | What a finger can do on every page, for `help` and F1 |
 | `main.cpp` | Starts it |
 | `test.cpp` | Checks the language, the synths and the player, on a Mac too: `make test` |
 | [`screen-tests/`](screen-tests/README.md) | Use the whole program on a Mac the way a person does |
@@ -99,7 +100,11 @@ While you type, a list shows the words that fit there and what they do. It finds
 what they are for too: `reverb` finds `room`. Tab takes the first one, the arrow down goes
 to the others, and Escape closes the list. After a word it shows values to start from.
 Enter is a new line, unless you chose something with the arrows. F1 opens `help` under the
-code, which explains the word at the cursor.
+code, which explains the word at the cursor. On an empty line it lists what you can touch,
+on this page and the others. On every other page F1 shows that list.
+
+The first three times you tap a scene or the name of a part, a line says that you can also
+hold it. It stops as soon as you have.
 
 An opening bracket brings its closing one along, and goes around a selection.
 
@@ -269,8 +274,7 @@ patterns/.open                       which piece is open
 ```
 
 Names have up to 20 letters, digits, spaces, `-` and `_`. Files with other names,
-such as `session.before-menus.slop`, are left alone and not listed. Pieces and takes
-can't be deleted on the screen yet.
+such as `session.before-menus.slop`, are left alone and not listed.
 
 ## The scanner
 

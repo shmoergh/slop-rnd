@@ -108,8 +108,11 @@ inline void App::drawOffers(int cursorRow) {
 
 // ---- the view under the code
 
+static constexpr int TOUCH = Help::SYNTH + 1;       // after the groups of words
+
 inline void App::toggleHelp() {
-    if (page != CODE_PAGE) turnPage(0);
+    if (leaving) return;
+    if (page != CODE_PAGE) { showSheet(!sheet); return; }
     if (view == HELP_VIEW && panelOn()) { view = viewBefore; return; }
     if (view != HELP_VIEW) viewBefore = view;
     view = HELP_VIEW;
@@ -173,6 +176,7 @@ inline void App::touchHelp() {
         }
         else if (s.kind == HelpSpot::GROUP) { allWords = true; askedGroup = s.index; wordPage = 0; }
         else if (s.kind == HelpSpot::MORE) wordPage++;
+        else if (s.kind == HelpSpot::TOUCHES) { touchesFor = s.index; wordPage = 0; allWords = true; askedGroup = TOUCH; }
         else if (s.kind == HelpSpot::WORD) { allWords = false; asked = s.text; askedGroup = s.index; askedLine = line; askedCol = col; }
         else useExample(s.text, s.index);
         return;
@@ -302,19 +306,23 @@ inline void App::drawHelp() {
     }
 
     // All words, in groups. Without a choice, those that fit where the cursor is.
-    static constexpr const char* GROUPS[] = {"steps", "notes", "effects", "changes", "chance", "piece", "synth"};
+    static constexpr const char* GROUPS[] = {"steps", "notes", "effects", "changes", "chance", "piece", "synth", "touch"};
     const Shape::Unit* u = unitAt(line);
     const bool inside = u && line <= u->last + 1 && !(blank(lines[size_t(line)]) && lines[size_t(line)].empty());
-    const int group = askedGroup >= 0 && askedGroup <= Help::SYNTH ? askedGroup : inside && u->kind == Shape::SOUND ? int(Help::SYNTH) : inside && u->kind == Shape::PART ? int(Help::EFFECTS) : int(Help::PIECE);
-    int x = left;
-    for (int g = 0; g < 7; g++) {
+    const int group = askedGroup >= 0 && askedGroup <= TOUCH ? askedGroup : inside && u->kind == Shape::SOUND ? int(Help::SYNTH) : inside && u->kind == Shape::PART ? int(Help::EFFECTS) : TOUCH;
+    int x = left, letterCount = 0;
+    for (const char* g : GROUPS) letterCount += int(strlen(g));
+    const int gap = (wide - letterCount * screen.cw) / 7;
+    for (int k = 0; k < 8; k++) {
+        const int g = k ? k - 1 : TOUCH;       // it stands first
         const Text name = decode(GROUPS[g]);
         const int w = int(name.size()) * screen.cw;
         letters(x, top - 4, name, PALETTE[g == group ? BRIGHT : DIM], g == group);
         if (g == group) screen.box(x, top + 24, w, 2, PALETTE[BRIGHT]);
-        helpSpots.push_back({HelpSpot::GROUP, x - 14, top - 14, w + 28, 46, g, ""});
-        x += w + 2 * screen.cw;
+        helpSpots.push_back({HelpSpot::GROUP, x - gap / 2, top - 14, w + gap, 46, g, ""});
+        x += w + gap;
     }
+    if (group == TOUCH) { drawTouches(left, top, wide); return; }
     std::vector<const Help*> words;
     for (const Help& h : helps()) if (h.group == group) words.push_back(&h);
     constexpr int ACROSS = 5, DOWN = 4, HIGH = 36;

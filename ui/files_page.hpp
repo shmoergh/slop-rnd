@@ -156,6 +156,7 @@ inline void App::arriveWith(const string& name, const string& code, Playing stat
             catch (const TooMuch& e) { m.text = decode(e.what()); }
             if (!m.text.empty()) next->messages[t] = m;
         }
+        for (auto& p : a.parts) if (!effectsOf(next->known[p.first], next->uses[p.first], next->known).empty()) a.wet.insert(p.first);
         a.fromStart = name != piece;
         player.arrive(std::move(a));
         cueing.reset();

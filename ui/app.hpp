@@ -271,6 +271,9 @@ private:
     void toggle(int at);
     // Mute and solo are words in the code. What they and the scene mean together is worked out in hush().
     void hush();
+    std::set<string> effectsOf(const Text& code, const std::vector<string>& sounds, const std::map<string, Text>& known) const;
+    void tellEffects();                       // which parts use theirs, and who has to share
+    string sharedNow;
     Playing left() const { Playing all; for (auto& p : playing) all[p.first] = away.count(p.first); return all; }
     bool quieted(const string& part) const { auto k = known.find(part); return away.count(part) || (k != known.end() && saysWord(k->second, U"mute")); }
     bool alone(const string& part) const { auto k = known.find(part); return !away.count(part) && k != known.end() && saysWord(k->second, U"solo"); }
@@ -333,6 +336,16 @@ private:
     // ---- the panel under the code: a part, the knobs or the keys
 
     static constexpr int PANEL_TABS = 23;      // where their names start
+    // What can be touched, see touches.hpp
+    bool sheet = false;                       // it is on the screen
+    int touchesFor = 0, holdsTold = -1;
+    int touchPage() const;
+    void drawTouches(int left, int top, int wide);
+    void showSheet(bool on);
+    void drawSheet();
+    void tellHold(const Text& t);
+    void knowsHold();
+
     enum Panel { PART, KNOBS_VIEW, MIXER_VIEW, GLOBAL_VIEW, HELP_VIEW } view = PART;
     int heldKnob = 0;                         // the finger is on it
     static constexpr const char32_t* PANEL_NAMES[] = {U"part", U"knobs", U"mixer", U"global", U"help"};
@@ -356,7 +369,7 @@ private:
     int askedGroup = -1, askedLine = -1, askedCol = -1, wordPage = 0;
     bool allWords = false;
     Panel viewBefore = PART;
-    struct HelpSpot { enum Kind { ALL, GROUP, WORD, MORE, EXAMPLE } kind; int x, y, w, h, index; string text; };
+    struct HelpSpot { enum Kind { ALL, GROUP, WORD, MORE, EXAMPLE, TOUCHES } kind; int x, y, w, h, index; string text; };
     std::vector<HelpSpot> helpSpots;
     Topic topic() const;
     void toggleHelp();
@@ -927,5 +940,6 @@ private:
 #include "global.hpp"
 #include "mixer.hpp"
 #include "power.hpp"
+#include "touches.hpp"
 #include "help.hpp"
 #include "intro.hpp"

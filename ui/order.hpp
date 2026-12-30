@@ -178,6 +178,33 @@ inline std::map<std::string, bool> silenced(const std::map<std::string, Text>& c
     return all;
 }
 
+// ---- effects that a part shares with all others in its set
+
+// Which of them the code uses: "room", "delay", "compress" and "sidechain".
+inline std::set<std::string> sharedEffects(const Text& block) {
+    static const std::map<std::string, std::string> WORDS = {{"room", "room"}, {"size", "room"}, {"roomsize", "room"}, {"dry", "room"}, {"delay", "delay"}, {"delaytime", "delay"},
+        {"delayfeedback", "delay"}, {"compress", "compress"}, {"sidechain", "sidechain"}};
+    std::set<std::string> all;
+    const std::vector<Text> lines = linesOf(block);
+    for (size_t i = 1; i < lines.size(); i++) {
+        const std::string l = plain(lines[i]).substr(0, size_t(Compiler::comment(plain(lines[i]))));
+        std::string word;
+        for (char c : l + " ") {
+            if (isalpha(static_cast<unsigned char>(c))) { word += c; continue; }
+            if (auto it = WORDS.find(word); it != WORDS.end()) all.insert(it->second);
+            word.clear();
+        }
+    }
+    return all;
+}
+
+// "a", "a and b", "a, b and c"
+inline std::string listed(const std::vector<std::string>& all) {
+    std::string s;
+    for (size_t i = 0; i < all.size(); i++) s += (!i ? "" : i + 1 == all.size() ? " and " : ", ") + all[i];
+    return s;
+}
+
 // ---- which part makes the others dip
 
 // The line of a part with "sidechain" and what follows, or -1. Also one that is switched off, if asked.

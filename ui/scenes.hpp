@@ -91,8 +91,9 @@ inline void App::startScene(const Text& t, const Program& p) {
     std::map<string, Text> codes;
     for (const string& part : next->parts) codes[part] = next->known.count(part) ? next->known[part] : known[part];
     for (auto& p : silenced(codes, {})) cue.parts[p.first].muted = p.second;
-    player.cue(std::move(cue));
     cueing = std::move(next);
+    tellEffects();                             // before they are given out
+    player.cue(std::move(cue));
     if (state == Player::SILENT || state == Player::STOPPED) enterScene();
 }
 

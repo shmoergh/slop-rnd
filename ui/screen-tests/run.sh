@@ -18,8 +18,9 @@ if [[ ${#tests[@]} == 0 ]]; then
   for f in *.py; do case $f in common.py|drive.py|engine.py|png.py) ;; *) tests+=("${f%.py}") ;; esac; done
 fi
 # Twelve side by side, the next one starts when one is done. Each has ports of its own.
+# A second run at the same time needs another SLOP_TESTS_OUT, and SLOP_PORTS_FROM=1000.
 export program
-for ((k = 0; k < ${#tests[@]}; k++)); do echo "$((k * 20 + 20)) ${tests[k]}"; done |
+for ((k = 0; k < ${#tests[@]}; k++)); do echo "$((k * 20 + 20 + ${SLOP_PORTS_FROM:-0})) ${tests[k]}"; done |
   xargs -P 12 -n 2 bash -c 'SLOP_PORTS=$0 PYTHONDONTWRITEBYTECODE=1 perl -e "alarm 110; exec @ARGV" python3 -u "$1.py" "$program" > "$SLOP_TESTS_OUT/$1.txt" 2>&1 || echo "FAIL it ended with $?" >> "$SLOP_TESTS_OUT/$1.txt"'
 bad=0
 for t in "${tests[@]}"; do
